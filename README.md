@@ -139,11 +139,10 @@ tests/cli.rs            # integração e proteções
 Os subcomandos SCSI usam `sg3-utils` para consultas e `dumpcap` (Wireshark) para captura. Identifique o disco USB inteiro ou seu dispositivo SCSI genérico. Para observar também as consultas do inventário, inicie a captura em um terminal e execute o scanner em outro, após o início da captura.
 
 ```sh
-sudo modprobe usbmon
 dswk scsi-capture /dev/sdb --seconds 120 --output sessao.pcapng
 dswk scsi-scan /dev/sdb --json > inventario.json
 ```
 
-A captura precisa de acesso ao usbmon. Abra o PCAPNG no Wireshark para inspecionar horários, comandos, dados e respostas. O filtro usa o barramento e o endereço USB da conexão atual. Encerre a captura antes de reconectar o dispositivo, pois o endereço pode mudar ou ser reutilizado. O arquivo inclui tráfego de todas as interfaces do dispositivo e pode conter dados do volume. Perdas no host e limites de captura do usbmon podem deixar transferências incompletas.
+O comando usa a interface usbmon do barramento e tenta carregar o módulo automaticamente com `modprobe` (pacote `kmod`) se ela estiver ausente. Carregar o módulo exige privilégio, e a captura precisa de acesso à interface. Abra o PCAPNG no Wireshark para inspecionar horários, comandos, dados e respostas. O filtro usa o barramento e o endereço USB da conexão atual. Encerre a captura antes de reconectar o dispositivo, pois o endereço pode mudar ou ser reutilizado. O arquivo inclui tráfego de todas as interfaces do dispositivo e pode conter dados do volume. Perdas no host e limites de captura do usbmon podem deixar transferências incompletas.
 
 O inventário consulta a página VPD 0x00, lê as páginas anunciadas e solicita REPORT SUPPORTED OPERATION CODES. Respostas VPD estão em hexadecimal e os identificadores da lista `pages` são numéricos (128 = 0x80, 131 = 0x83). Cada consulta preserva o código de saída do utilitário e seu diagnóstico. Uma página ausente da lista é **não anunciada**. Se a página 0x00 falhar, a cobertura VPD fica indeterminada.

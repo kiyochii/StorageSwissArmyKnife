@@ -103,8 +103,31 @@ pub fn scan(device: &Path) -> Result<Inventory> {
     })
 }
 
+fn ensure_usbmon(bus: u16) -> Result<()> {
+    let node = PathBuf::from(format!("/dev/usbmon{bus}"));
+    if node.try_exists()? {
+        return Ok(());
+    }
+    let result = Command::new("modprobe")
+        .arg("usbmon")
+        .output()
+        .context("executando modprobe para carregar usbmon (pacote kmod)")?;
+    ensure!(
+        result.status.success(),
+        "falha ao carregar usbmon; carregar módulos requer privilégio: {}",
+        String::from_utf8_lossy(&result.stderr).trim()
+    );
+    ensure!(
+        node.try_exists()?,
+        "usbmon carregado, mas {} está indisponível neste ambiente",
+        node.display()
+    );
+    Ok(())
+}
+
 pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
     let (bus, address) = usb_address(device)?;
+    ensure_usbmon(bus)?;
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
