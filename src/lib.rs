@@ -6,6 +6,7 @@ pub mod cli;
 pub mod integrity;
 pub mod metadata;
 pub mod output;
+pub mod scsi;
 pub mod storage;
 
 use std::sync::atomic::{AtomicBool, Ordering};

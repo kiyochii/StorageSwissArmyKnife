@@ -13,6 +13,8 @@ use crate::metadata::reader::DeviceInfo;
 #[derive(Debug, Serialize)]
 #[serde(tag = "command", content = "result", rename_all = "kebab-case")]
 pub enum Report {
+    ScsiScan(crate::scsi::Inventory),
+    ScsiCapture(std::path::PathBuf),
     List(Vec<DeviceInfo>),
     Info(Box<DeviceInfo>),
     BenchIo(IoReport),

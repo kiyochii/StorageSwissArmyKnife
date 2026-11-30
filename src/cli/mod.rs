@@ -20,6 +20,16 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Consulta páginas VPD e opcodes anunciados pelo dispositivo.
+    ScsiScan { device: PathBuf },
+    /// Captura transferências USB do dispositivo em PCAPNG com timestamps.
+    ScsiCapture {
+        device: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..))]
+        seconds: u32,
+    },
     /// Lista os dispositivos de bloco e suas partições, sem escrever na mídia.
     List,
     /// Mostra os metadados de um dispositivo ou partição.

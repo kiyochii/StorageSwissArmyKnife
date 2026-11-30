@@ -9,6 +9,11 @@ use super::Report;
 
 pub fn write(mut destination: impl Write, report: &Report) -> Result<()> {
     match report {
+        Report::ScsiScan(inventory) => {
+            serde_json::to_writer_pretty(&mut destination, inventory)?;
+            writeln!(destination)?;
+        }
+        Report::ScsiCapture(path) => writeln!(destination, "Captura salva em {}", path.display())?,
         Report::List(devices) => {
             let mut table = table(&[
                 "Dispositivo",

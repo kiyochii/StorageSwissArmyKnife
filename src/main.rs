@@ -38,6 +38,15 @@ fn main() -> ExitCode {
 fn execute(cli: &Cli) -> Result<Report> {
     dswk::install_signal_handler()?;
     Ok(match &cli.command {
+        Command::ScsiScan { device } => Report::ScsiScan(dswk::scsi::scan(device)?),
+        Command::ScsiCapture {
+            device,
+            output,
+            seconds,
+        } => {
+            dswk::scsi::capture(device, output, *seconds)?;
+            Report::ScsiCapture(output.clone())
+        }
         Command::List => Report::List(dswk::metadata::reader::list()?),
         Command::Info { device } => Report::Info(Box::new(dswk::metadata::reader::info(device)?)),
         Command::BenchIo {
