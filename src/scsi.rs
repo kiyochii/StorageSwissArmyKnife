@@ -70,7 +70,10 @@ fn query(tool: &str, args: &[&str], device: &Path) -> Result<(Query, Vec<u8>)> {
 }
 
 fn advertised(data: &[u8]) -> Result<&[u8]> {
-    ensure!(data.len() >= 4 && data[1] == 0, "cabeçalho VPD 0x00 inválido");
+    ensure!(
+        data.len() >= 4 && data[1] == 0,
+        "cabeçalho VPD 0x00 inválido"
+    );
     let len = u16::from_be_bytes([data[2], data[3]]) as usize;
     data.get(4..4 + len).context("lista VPD truncada")
 }
