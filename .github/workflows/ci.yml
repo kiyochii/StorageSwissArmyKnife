@@ -21,6 +21,6 @@ jobs:
       - run: cargo test --locked
       - name: Testes O_DIRECT em arquivos temporários
         env:
-          SSAK_TEST_DIRECTORY: ${{ github.workspace }}
+          DSWK_TEST_DIRECTORY: ${{ github.workspace }}
         run: cargo test --locked --test cli -- --ignored
       - run: cargo build --locked --release

@@ -91,7 +91,7 @@ fn anonymous_file(directory: &Path) -> Result<File> {
             // Some filesystems lack O_TMPFILE. Check unlink explicitly before
             // writing, instead of silently accepting a persistent scratch file.
             let temporary = tempfile::Builder::new()
-                .prefix(".ssak-")
+                .prefix(".dswk-")
                 .tempfile_in(directory)?;
             let (file, path) = temporary.into_parts();
             path.close()

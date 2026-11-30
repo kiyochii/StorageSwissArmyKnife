@@ -1,10 +1,10 @@
 # Software Requirements Specification (SRS)
-## Project: Storage Swiss Army Knife (`ssak`)
+## Project: `dswk`
 
 ---
 
 ### 1. Visão Geral
-O **Storage Swiss Army Knife (`ssak`)** é uma ferramenta de linha de comando (CLI) de alta performance desenvolvida em Rust para sistemas Linux. Seu objetivo é consolidar a leitura detalhada de metadados de hardware, benchmarks de tempo de montagem/desmontagem de partições, testes de I/O de velocidade/latência de mídias de armazenamento (SSDs, NVMe, USB, cartões SD) e verificação de integridade/falsificação de capacidade.
+O **`dswk`** é uma ferramenta de linha de comando (CLI) de alta performance desenvolvida em Rust para sistemas Linux. Seu objetivo é consolidar a leitura detalhada de metadados de hardware, benchmarks de tempo de montagem/desmontagem de partições, testes de I/O de velocidade/latência de mídias de armazenamento (SSDs, NVMe, USB, cartões SD) e verificação de integridade/falsificação de capacidade.
 
 ---
 
@@ -62,7 +62,7 @@ O **Storage Swiss Army Knife (`ssak`)** é uma ferramenta de linha de comando (C
 ### 5. Estrutura de Arquivos do Projeto
 
 ```text
-ssak/
+dswk/
 ├── Cargo.toml
 ├── README.md
 └── src/

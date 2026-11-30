@@ -5,7 +5,7 @@ use serde::Serialize;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "ssak",
+    name = "dswk",
     version,
     about = "Diagnóstico e testes de armazenamento Linux"
 )]
@@ -117,11 +117,11 @@ mod tests {
 
     #[test]
     fn integrity_requires_an_explicit_limit_and_raw_writes_are_unavailable() {
-        assert!(Cli::try_parse_from(["ssak", "integrity", "/tmp"]).is_err());
-        assert!(Cli::try_parse_from(["ssak", "--danger-zero-drive"]).is_err());
+        assert!(Cli::try_parse_from(["dswk", "integrity", "/tmp"]).is_err());
+        assert!(Cli::try_parse_from(["dswk", "--danger-zero-drive"]).is_err());
         assert!(
             Cli::try_parse_from([
-                "ssak",
+                "dswk",
                 "bench-mount",
                 "/dev/example",
                 "--filesystem",

@@ -59,7 +59,7 @@ pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Res
     ensure_unused(devnum, &sysfs)?;
     isolate_mount_namespace()?;
     let directory = tempfile::Builder::new()
-        .prefix("ssak-mount-")
+        .prefix("dswk-mount-")
         .tempdir_in("/tmp")?;
     let target = CString::new(directory.path().as_os_str().as_bytes())?;
     // Keep the original device descriptor open to prevent path replacement from

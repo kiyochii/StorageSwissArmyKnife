@@ -1,5 +1,5 @@
 #[cfg(not(target_os = "linux"))]
-compile_error!("ssak requer Linux (kernel >= 4.18).");
+compile_error!("dswk requer Linux (kernel >= 4.18).");
 
 pub mod benchmark;
 pub mod cli;

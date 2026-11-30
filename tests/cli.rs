@@ -1,12 +1,12 @@
 use std::process::Command;
 
-fn ssak() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_ssak"))
+fn dswk() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_dswk"))
 }
 
 #[test]
 fn help_lists_all_commands() {
-    let output = ssak().arg("--help").output().unwrap();
+    let output = dswk().arg("--help").output().unwrap();
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     for command in ["list", "info", "bench-io", "integrity", "bench-mount"] {
@@ -20,7 +20,7 @@ fn runtime_errors_are_machine_readable_and_preserve_existing_files() {
     let path = dir.path().join("existing-data");
     std::fs::write(&path, b"do not overwrite me").unwrap();
     for command in ["info", "bench-io"] {
-        let output = ssak()
+        let output = dswk()
             .arg(command)
             .arg(&path)
             .arg("--json")
@@ -38,7 +38,7 @@ fn runtime_errors_are_machine_readable_and_preserve_existing_files() {
 #[test]
 fn invalid_alignment_fails_without_creating_files() {
     let dir = tempfile::tempdir().unwrap();
-    let output = ssak()
+    let output = dswk()
         .args([
             "bench-io",
             "--json",
@@ -63,7 +63,7 @@ fn invalid_alignment_fails_without_creating_files() {
 
 #[test]
 fn refuses_raw_device_paths_for_writes() {
-    let output = ssak()
+    let output = dswk()
         .args(["integrity", "/dev/null", "--size", "1MiB", "--json"])
         .output()
         .unwrap();
@@ -80,9 +80,9 @@ fn refuses_raw_device_paths_for_writes() {
 /// Requires a filesystem supporting O_DIRECT; explicitly opted in to avoid
 /// writing benchmark data during an ordinary cargo test run.
 #[test]
-#[ignore = "requer SSAK_TEST_DIRECTORY em filesystem de disco com O_DIRECT"]
+#[ignore = "requer DSWK_TEST_DIRECTORY em filesystem de disco com O_DIRECT"]
 fn direct_io_roundtrip_and_cleanup() {
-    let root = std::env::var_os("SSAK_TEST_DIRECTORY").expect("configure SSAK_TEST_DIRECTORY");
+    let root = std::env::var_os("DSWK_TEST_DIRECTORY").expect("configure DSWK_TEST_DIRECTORY");
     let dir = tempfile::tempdir_in(root).unwrap();
     let sentinel = dir.path().join("sentinel");
     std::fs::write(&sentinel, b"unchanged").unwrap();
@@ -91,7 +91,7 @@ fn direct_io_roundtrip_and_cleanup() {
         vec!["bench-io", "--size", "1MiB", "--pattern", "random"],
         vec!["integrity", "--size", "2MiB"],
     ] {
-        let output = ssak()
+        let output = dswk()
             .args(&args)
             .arg(dir.path())
             .arg("--json")

@@ -2,8 +2,8 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::Parser;
-use ssak::cli::{Cli, Command};
-use ssak::output::{self, Report};
+use dswk::cli::{Cli, Command};
+use dswk::output::{self, Report};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -36,17 +36,17 @@ fn main() -> ExitCode {
 }
 
 fn execute(cli: &Cli) -> Result<Report> {
-    ssak::install_signal_handler()?;
+    dswk::install_signal_handler()?;
     Ok(match &cli.command {
-        Command::List => Report::List(ssak::metadata::reader::list()?),
-        Command::Info { device } => Report::Info(Box::new(ssak::metadata::reader::info(device)?)),
+        Command::List => Report::List(dswk::metadata::reader::list()?),
+        Command::Info { device } => Report::Info(Box::new(dswk::metadata::reader::info(device)?)),
         Command::BenchIo {
             directory,
             size,
             pattern,
             block_size,
             seed,
-        } => Report::BenchIo(ssak::benchmark::io::run(
+        } => Report::BenchIo(dswk::benchmark::io::run(
             directory,
             *size,
             block_size.unwrap_or_else(|| pattern.default_block_size()),
@@ -58,14 +58,14 @@ fn execute(cli: &Cli) -> Result<Report> {
             directory,
             size,
             seed,
-        } => Report::Integrity(ssak::integrity::checker::run(
+        } => Report::Integrity(dswk::integrity::checker::run(
             directory, *size, *seed, cli.json,
         )?),
         Command::BenchMount {
             device,
             filesystem,
             iterations,
-        } => Report::BenchMount(ssak::benchmark::mount::run(
+        } => Report::BenchMount(dswk::benchmark::mount::run(
             device,
             filesystem,
             *iterations,

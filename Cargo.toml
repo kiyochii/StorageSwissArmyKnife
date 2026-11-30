@@ -1,8 +1,8 @@
 [package]
-name = "ssak"
+name = "dswk"
 version = "0.1.0"
 edition = "2024"
-description = "Storage Swiss Army Knife: diagnóstico e testes de armazenamento para Linux"
+description = "dswk: diagnóstico e testes de armazenamento para Linux"
 publish = false
 
 [dependencies]

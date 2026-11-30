@@ -1,4 +1,4 @@
-# Storage Swiss Army Knife (`ssak`)
+# `dswk`
 
 CLI em Rust para diagnóstico e testes de armazenamento no Linux. Implementação inicial dos requisitos de [AGENT.MD](AGENT.MD).
 
@@ -9,7 +9,7 @@ Instale Rust estável, um compilador C, `pkg-config` e os arquivos de desenvolvi
 ```sh
 sudo apt-get install build-essential pkg-config libudev-dev
 cargo build --locked --release
-./target/release/ssak --help
+./target/release/dswk --help
 ```
 
 O executável usa `libudev` e syscalls diretamente. Não executa `lsblk`, `fio`, `hdparm`, `mount` ou `umount` externos. A biblioteca compartilhada `libudev.so.1` precisa estar disponível em execução.
@@ -18,23 +18,23 @@ O executável usa `libudev` e syscalls diretamente. Não executa `lsblk`, `fio`,
 
 ```sh
 # Consultas sem escrita na mídia
-ssak list
-ssak info /dev/sdb
-ssak list --json
+dswk list
+dswk info /dev/sdb
+dswk list --json
 
 # Arquivos temporários no diretório de destino; o diretório precisa existir
-ssak bench-io /media/usuario/USB --size 256MiB
-ssak bench-io /media/usuario/USB --size 256MiB --pattern random
-ssak bench-io /media/usuario/USB --size 512MiB --block-size 1MiB --json
+dswk bench-io /media/usuario/USB --size 256MiB
+dswk bench-io /media/usuario/USB --size 256MiB --pattern random
+dswk bench-io /media/usuario/USB --size 512MiB --block-size 1MiB --json
 
 # Limite obrigatório: o resultado cobre somente o espaço testado
-ssak integrity /media/usuario/USB --size 2GiB --seed 42 --json
+dswk integrity /media/usuario/USB --size 2GiB --seed 42 --json
 
 # Partição desmontada; requer CAP_SYS_ADMIN
-sudo ssak bench-mount /dev/sdb1 --filesystem ext4 --iterations 5
+sudo dswk bench-mount /dev/sdb1 --filesystem ext4 --iterations 5
 ```
 
-Se não instalou o executável no `PATH`, substitua `ssak` por `./target/release/ssak`. `cargo install --path . --locked` é uma opção de instalação.
+Se não instalou o executável no `PATH`, substitua `dswk` por `./target/release/dswk`. `cargo install --path . --locked` é uma opção de instalação.
 
 ### Metadados
 
@@ -106,7 +106,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 
 # Teste adicional que escreve apenas em arquivos temporários (filesystem com O_DIRECT)
-SSAK_TEST_DIRECTORY="$PWD" cargo test --locked --test cli -- --ignored
+DSWK_TEST_DIRECTORY="$PWD" cargo test --locked --test cli -- --ignored
 ```
 
 Os testes comuns cobrem parsing, limites/alinhamento, padrões determinísticos, corrupção de bytes, capacidade com blocos repetidos, leituras truncadas, mountinfo, JSON e preservação de arquivos existentes. O teste explícito de O_DIRECT cobre escrita/leitura sequencial e aleatória, integridade e limpeza. A CI executa essas verificações em Ubuntu.
