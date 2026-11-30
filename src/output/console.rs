@@ -10,23 +10,27 @@ use super::Report;
 pub fn write(mut destination: impl Write, report: &Report) -> Result<()> {
     match report {
         Report::Batch(summary) => {
-            writeln!(destination, "Resultados em {}", summary.directory.display())?;
+            writeln!(
+                destination,
+                "Results saved to {}",
+                summary.directory.display()
+            )?;
             if let Some(error) = &summary.error {
-                writeln!(destination, "Falha: {error}")?;
+                writeln!(destination, "Failure: {error}")?;
             }
         }
         Report::ScsiScan(inventory) => {
             serde_json::to_writer_pretty(&mut destination, inventory)?;
             writeln!(destination)?;
         }
-        Report::ScsiCapture(path) => writeln!(destination, "Captura salva em {}", path.display())?,
+        Report::ScsiCapture(path) => writeln!(destination, "Capture saved to {}", path.display())?,
         Report::List(devices) => {
             let mut table = table(&[
-                "Dispositivo",
-                "Transporte",
-                "Modelo / FS",
-                "Tamanho",
-                "Montagem (livre)",
+                "Device",
+                "Transport",
+                "Model / FS",
+                "Size",
+                "Mount point (free space)",
             ]);
             for device in devices {
                 device_row(&mut table, device, false);
@@ -36,23 +40,23 @@ pub fn write(mut destination: impl Write, report: &Report) -> Result<()> {
             }
             writeln!(destination, "{table}")?;
             if devices.is_empty() {
-                writeln!(destination, "Nenhum dispositivo de bloco encontrado.")?;
+                writeln!(destination, "No block devices found.")?;
             }
         }
         Report::Info(device) => {
-            let mut table = table(&["Campo", "Valor"]);
+            let mut table = table(&["Field", "Value"]);
             for (key, value) in [
-                ("Dispositivo", device.path.display().to_string()),
-                ("Tipo", device.kind.clone()),
+                ("Device", device.path.display().to_string()),
+                ("Type", device.kind.clone()),
                 ("Vendor ID", optional(&device.vendor_id)),
                 ("Product ID", optional(&device.product_id)),
-                ("Fabricante", optional(&device.vendor)),
-                ("Modelo", optional(&device.model)),
+                ("Manufacturer", optional(&device.vendor)),
+                ("Model", optional(&device.model)),
                 ("Serial", optional(&device.serial)),
-                ("Transporte", device.transport.clone()),
-                ("Tamanho", bytes(device.size_bytes)),
+                ("Transport", device.transport.clone()),
+                ("Size", bytes(device.size_bytes)),
                 (
-                    "Tabela",
+                    "Partition table",
                     match device.partition_table.as_deref() {
                         Some("dos") => "MBR".into(),
                         Some("gpt") => "GPT".into(),
@@ -61,22 +65,22 @@ pub fn write(mut destination: impl Write, report: &Report) -> Result<()> {
                 ),
                 ("Filesystem", optional(&device.filesystem)),
                 (
-                    "Bloco lógico",
+                    "Logical block size",
                     device
                         .logical_block_size
                         .map(bytes)
                         .unwrap_or_else(|| "—".into()),
                 ),
                 (
-                    "Bloco físico",
+                    "Physical block size",
                     device
                         .physical_block_size
                         .map(bytes)
                         .unwrap_or_else(|| "—".into()),
                 ),
                 (
-                    "Removível",
-                    if device.removable { "sim" } else { "não" }.into(),
+                    "Removable",
+                    if device.removable { "yes" } else { "no" }.into(),
                 ),
             ] {
                 table.add_row([key, &value]);
@@ -92,19 +96,19 @@ pub fn write(mut destination: impl Write, report: &Report) -> Result<()> {
         Report::BenchIo(report) => {
             writeln!(
                 destination,
-                "I/O direto · {} · {:?} · bloco {}",
+                "Direct I/O · {} · {:?} · block {}",
                 report.directory.display(),
                 report.pattern,
                 bytes(report.block_size_bytes)
             )?;
             let mut table = table(&[
-                "Operação",
+                "Operation",
                 "MB/s",
                 "IOPS",
-                "Latência média (µs)",
+                "Average latency (µs)",
                 "Sync (s)",
             ]);
-            for (label, metrics) in [("Escrita", &report.write), ("Leitura", &report.read)] {
+            for (label, metrics) in [("Write", &report.write), ("Read", &report.read)] {
                 table.add_row([
                     label.to_owned(),
                     format!("{:.2}", metrics.megabytes_per_second),
@@ -115,22 +119,39 @@ pub fn write(mut destination: impl Write, report: &Report) -> Result<()> {
             }
             writeln!(
                 destination,
-                "{table}\nMB/s decimal; escrita inclui sincronização. Latência mede as chamadas de I/O."
+                "{table}\nSpeeds are in decimal MB/s. Write speeds include synchronization. Latency measures I/O calls."
             )?;
+        }
+        Report::BenchSmallFiles(report) => {
+            writeln!(
+                destination,
+                "{} files of {} each written in {:.2} s · {}",
+                report.samples.len(),
+                bytes(report.file_size_bytes),
+                report.wall_seconds,
+                report.directory.display()
+            )?;
+            if let (Some(first), Some(last)) = (report.samples.first(), report.samples.last()) {
+                writeln!(
+                    destination,
+                    "First file {:.2} MB/s · Last file {:.2} MB/s",
+                    first.megabytes_per_second, last.megabytes_per_second
+                )?;
+            }
         }
         Report::Integrity(report) => {
             writeln!(
                 destination,
-                "Integridade: {}",
+                "Integrity: {}",
                 if report.verified {
-                    "VERIFICADA"
+                    "VERIFIED"
                 } else {
-                    "FALHOU"
+                    "FAILED"
                 }
             )?;
             writeln!(
                 destination,
-                "{} verificados em {:.2}s · semente {}",
+                "{} verified in {:.2}s · seed {}",
                 bytes(report.size_bytes),
                 report.elapsed_seconds,
                 report.seed
@@ -138,24 +159,21 @@ pub fn write(mut destination: impl Write, report: &Report) -> Result<()> {
             if let Some(offset) = report.first_mismatch_offset {
                 writeln!(
                     destination,
-                    "{} blocos divergentes; primeira divergência no byte {offset}.",
+                    "{} blocks mismatched. First mismatch at byte {offset}.",
                     report.mismatched_blocks
                 )?;
             }
-            writeln!(
-                destination,
-                "O resultado cobre apenas os bytes testados; não certifica a capacidade total da mídia."
-            )?;
+            writeln!(destination, "The result covers the tested bytes only.")?;
         }
         Report::BenchMount(report) => {
             writeln!(
                 destination,
-                "{} · {} · somente leitura · {} iterações",
+                "{} · {} · read-only · {} iterations",
                 report.device.display(),
                 report.filesystem,
                 report.samples.len()
             )?;
-            let mut table = table(&["Syscall", "Tempo médio (µs)"]);
+            let mut table = table(&["Syscall", "Average time (µs)"]);
             table.add_row(["mount".into(), format!("{:.2}", report.average_mount_us)]);
             table.add_row(["umount".into(), format!("{:.2}", report.average_unmount_us)]);
             writeln!(destination, "{table}")?;
@@ -177,11 +195,11 @@ fn table(headers: &[&str]) -> Table {
 
 fn table_volumes() -> Table {
     table(&[
-        "Dispositivo",
-        "Transporte",
-        "Modelo / FS",
-        "Tamanho",
-        "Montagem (livre)",
+        "Device",
+        "Transport",
+        "Model / FS",
+        "Size",
+        "Mount point (free space)",
     ])
 }
 

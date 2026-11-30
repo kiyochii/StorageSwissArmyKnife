@@ -49,16 +49,16 @@ pub(crate) fn with_cycles(
 ) -> Result<MountReport> {
     ensure!(
         (1..=1000).contains(&iterations),
-        "iterações devem estar entre 1 e 1000"
+        "iteration count must be between 1 and 1000"
     );
     let options = safe_options(filesystem)?;
     require_mount_capability()?;
-    let device = fs::canonicalize(device).context("dispositivo inválido")?;
-    let source = File::open(&device).context("sem permissão para ler o dispositivo")?;
+    let device = fs::canonicalize(device).context("invalid device")?;
+    let source = File::open(&device).context("could not open the device for reading")?;
     let metadata = source.metadata()?;
     ensure!(
         metadata.file_type().is_block_device(),
-        "montagem requer um dispositivo de bloco"
+        "mounting requires a block device"
     );
     let devnum = metadata.rdev();
     let sysfs = PathBuf::from(format!(
@@ -68,7 +68,7 @@ pub(crate) fn with_cycles(
     ));
     ensure!(
         sysfs.join("partition").exists(),
-        "esta versão aceita somente partições no benchmark de montagem"
+        "the mount benchmark requires a partition"
     );
     ensure_unused(devnum, &sysfs)?;
     isolate_mount_namespace()?;
@@ -86,7 +86,7 @@ pub(crate) fn with_cycles(
         target,
         mounted: false,
     };
-    let bar = progress(iterations as u64, "Montando / desmontando", quiet);
+    let bar = progress(iterations as u64, "Mounting and unmounting", quiet);
     let mut samples = Vec::with_capacity(iterations as usize);
     let mounts = iterations + u32::from(workload.is_some());
     for index in 0..mounts {
@@ -113,7 +113,7 @@ pub(crate) fn with_cycles(
         let mount_ns = start.elapsed().as_nanos() as u64;
         if code == -1 {
             return Err(io::Error::last_os_error()).context(
-                "mount falhou: confira filesystem, suporte do kernel, permissões e estado da partição"
+                "mount failed. Check the filesystem, kernel support, permissions, and partition state"
             );
         }
         guard.mounted = true;
@@ -126,8 +126,9 @@ pub(crate) fn with_cycles(
         let code = unsafe { libc::umount2(guard.target.as_ptr(), 0) };
         let unmount_ns = start.elapsed().as_nanos() as u64;
         if code == -1 {
-            return Err(io::Error::last_os_error())
-                .context("umount falhou; dispositivo ocupado ou permissão insuficiente");
+            return Err(io::Error::last_os_error()).context(
+                "unmount failed. The device may be busy or permissions may be insufficient",
+            );
         }
         guard.mounted = false;
         if writable {
@@ -170,7 +171,7 @@ fn safe_options(filesystem: &str) -> Result<&'static str> {
         "btrfs" => Ok("nologreplay"),
         "vfat" | "exfat" => Ok(""),
         _ => anyhow::bail!(
-            "filesystem não suportado para montagem segura: use ext4, xfs, btrfs, vfat ou exfat"
+            "filesystem is unsupported for safe mounting. Use ext4, xfs, btrfs, vfat, or exfat"
         ),
     }
 }
@@ -183,10 +184,10 @@ fn require_mount_capability() -> Result<()> {
         .lines()
         .find_map(|line| line.strip_prefix("CapEff:"))
         .and_then(|value| u64::from_str_radix(value.trim(), 16).ok())
-        .context("não foi possível verificar CAP_SYS_ADMIN")?;
+        .context("could not check CAP_SYS_ADMIN")?;
     ensure!(
         capabilities & (1 << 21) != 0,
-        "bench-mount requer CAP_SYS_ADMIN; execute com sudo em um host Linux com essa capacidade disponível"
+        "bench-mount requires CAP_SYS_ADMIN. Run it with sudo on a Linux host with this capability"
     );
     Ok(())
 }
@@ -197,11 +198,11 @@ fn ensure_unused(devnum: u64, sysfs: &Path) -> Result<()> {
         !read_mounts()?
             .iter()
             .any(|mount| mount.major == major && mount.minor == minor),
-        "dispositivo já montado; desmonte-o antes do benchmark"
+        "unmount the device before running the benchmark"
     );
     ensure!(
         fs::read_dir(sysfs.join("holders"))?.next().is_none(),
-        "dispositivo em uso por RAID, LVM ou device-mapper"
+        "device is in use by RAID, LVM, or device-mapper"
     );
     let swaps = fs::read("/proc/swaps")?;
     for line in swaps.split(|&b| b == b'\n').skip(1) {
@@ -214,7 +215,7 @@ fn ensure_unused(devnum: u64, sysfs: &Path) -> Result<()> {
             if let Ok(metadata) = fs::metadata(path) {
                 ensure!(
                     !metadata.file_type().is_block_device() || metadata.rdev() != devnum,
-                    "dispositivo em uso como swap"
+                    "device is in use as swap"
                 );
             }
         }
@@ -226,7 +227,7 @@ fn isolate_mount_namespace() -> Result<()> {
     // SAFETY: unshare takes flags only and detaches mount state for this process.
     if unsafe { libc::unshare(libc::CLONE_NEWNS) } == -1 {
         return Err(io::Error::last_os_error())
-            .context("não foi possível criar um namespace privado de montagem");
+            .context("could not create a private mount namespace");
     }
     let root = c"/";
     // SAFETY: root is a static C string; null arguments are valid for this operation.
@@ -240,8 +241,7 @@ fn isolate_mount_namespace() -> Result<()> {
         )
     } == -1
     {
-        return Err(io::Error::last_os_error())
-            .context("não foi possível isolar propagação de montagens");
+        return Err(io::Error::last_os_error()).context("could not isolate mount propagation");
     }
     Ok(())
 }
@@ -262,7 +262,7 @@ impl Drop for MountGuard {
                 // Never run TempDir's recursive removal against a mounted volume.
                 if let Some(directory) = self.directory.take() {
                     eprintln!(
-                        "não foi possível desmontar {}; diretório temporário preservado",
+                        "could not unmount {}. The temporary directory was kept",
                         directory.keep().display()
                     );
                 }

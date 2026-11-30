@@ -24,7 +24,7 @@ pub fn run(directory: &Path, size: u64, seed: u64, quiet: bool) -> Result<Integr
     let scratch = ScratchFile::create(directory, size, MIB)?;
     let start = Instant::now();
     let mut data = buffer(MIB as usize, scratch.alignment);
-    let bar = progress(size, "Gravando padrão", quiet);
+    let bar = progress(size, "Writing test pattern", quiet);
     for offset in (0..size).step_by(MIB as usize) {
         crate::check_cancelled()?;
         fill_pattern(&mut data, seed, offset);
@@ -34,7 +34,7 @@ pub fn run(directory: &Path, size: u64, seed: u64, quiet: bool) -> Result<Integr
     scratch
         .file
         .sync_data()
-        .context("falha ao sincronizar os dados antes da verificação")?;
+        .context("failed to sync data before verification")?;
     bar.finish_and_clear();
     drop(data);
     let (mismatched_blocks, first_mismatch_offset) =
@@ -62,7 +62,7 @@ fn verify(
     let mut expected = buffer(MIB as usize, alignment);
     let mut mismatches = 0;
     let mut first = None;
-    let bar = progress(size, "Verificando", quiet);
+    let bar = progress(size, "Verifying", quiet);
     for offset in (0..size).step_by(MIB as usize) {
         crate::check_cancelled()?;
         read_block(file, &mut actual, offset)?;

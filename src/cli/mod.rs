@@ -3,14 +3,16 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 
+use crate::benchmark::small_files::{DEFAULT_FILE_SIZE, MAX_FILES};
+
 #[derive(Debug, Parser)]
 #[command(
     name = "dswk",
     version,
-    about = "Diagnóstico e testes de armazenamento Linux"
+    about = "Linux storage diagnostics and testing"
 )]
 pub struct Cli {
-    /// Emite um relatório JSON em stdout; desativa barras de progresso.
+    /// Print a JSON report to stdout and disable progress bars.
     #[arg(long, global = true)]
     pub json: bool,
 
@@ -20,63 +22,91 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Executa a batelada completa em uma partição USB desmontada.
+    /// Run the full test suite on an unmounted USB partition.
     Batch {
         device: PathBuf,
         #[arg(long)]
         filesystem: String,
-        /// Diretório existente onde criar a pasta exclusiva da execução.
-        #[arg(long, default_value = ".")]
-        output: PathBuf,
+        #[command(flatten)]
+        reports: TestOutput,
         #[command(flatten)]
         level: BatchLevel,
     },
-    /// Consulta páginas VPD e opcodes anunciados pelo dispositivo.
+    /// Query VPD pages and opcodes advertised by the device.
     ScsiScan { device: PathBuf },
-    /// Captura transferências USB do dispositivo em PCAPNG com timestamps.
+    /// Capture timestamped USB transfers from the device in PCAPNG format.
     ScsiCapture {
         device: PathBuf,
+        /// New PCAPNG file. Defaults to ./results/testN/scsi.pcapng.
         #[arg(long)]
-        output: PathBuf,
+        output: Option<PathBuf>,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..))]
         seconds: u32,
     },
-    /// Lista os dispositivos de bloco e suas partições, sem escrever na mídia.
+    /// List block devices and their partitions.
     List,
-    /// Mostra os metadados de um dispositivo ou partição.
+    /// Show metadata for a device or partition.
     Info { device: PathBuf },
-    /// Mede escrita e leitura com O_DIRECT em um arquivo temporário.
+    /// Benchmark writes and reads with O_DIRECT on a temporary file.
     BenchIo {
-        /// Diretório existente no sistema de arquivos a testar.
+        /// Existing directory on the filesystem to test.
         directory: PathBuf,
         #[arg(long, default_value = "256MiB", value_parser = parse_size)]
         size: u64,
         #[arg(long, value_enum, default_value = "sequential")]
         pattern: Pattern,
-        /// Padrão: 1MiB sequencial, 4KiB aleatório; máximo: 8MiB.
+        /// Defaults to 1 MiB for sequential access and 4 KiB for random access. Maximum 8 MiB.
         #[arg(long, value_parser = parse_size)]
         block_size: Option<u64>,
         #[arg(long, default_value_t = 42)]
         seed: u64,
+        #[command(flatten)]
+        reports: TestOutput,
     },
-    /// Escreve e verifica dados determinísticos em um arquivo temporário.
+    /// Measure write speed for each file and generate a chart.
+    BenchSmallFiles {
+        /// Existing directory on the filesystem to test.
+        directory: PathBuf,
+        /// Size of each file (4 KiB to 8 MiB, subject to alignment).
+        #[arg(long, default_value_t = DEFAULT_FILE_SIZE, value_parser = parse_size)]
+        file_size: u64,
+        /// Number of distinct files to write in sequence.
+        #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_FILES)))]
+        files: u32,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[command(flatten)]
+        reports: TestOutput,
+    },
+    /// Write and verify deterministic data in a temporary file.
     Integrity {
         directory: PathBuf,
-        /// Quantidade explícita a verificar, múltipla de 1MiB (ex.: 2GiB).
+        /// Amount of data to verify, in multiples of 1 MiB (e.g. 2 GiB).
         #[arg(long, value_parser = parse_size)]
         size: u64,
         #[arg(long, default_value_t = 42)]
         seed: u64,
+        #[command(flatten)]
+        reports: TestOutput,
     },
-    /// Mede syscalls de montagem somente leitura e desmontagem (CAP_SYS_ADMIN).
+    /// Time read-only mount and unmount system calls (CAP_SYS_ADMIN).
     BenchMount {
         device: PathBuf,
-        /// Tipos suportados: ext4, vfat, exfat, btrfs e xfs.
+        /// Supports ext4, vfat, exfat, btrfs, and xfs.
         #[arg(long)]
         filesystem: String,
         #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=1000))]
         iterations: u32,
+        #[command(flatten)]
+        reports: TestOutput,
     },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct TestOutput {
+    /// Existing directory for the run folder. Defaults to ./results/testN.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -112,7 +142,7 @@ pub fn parse_size(input: &str) -> Result<u64, String> {
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(value.len());
     let number = value[..split].parse::<u64>().map_err(|_| {
-        "use um inteiro positivo e uma unidade: 4096, 4KiB, 256MiB, 2GiB".to_owned()
+        "use a positive integer with an optional unit (e.g. 4096, 4KiB, 256MiB, 2GiB)".to_owned()
     })?;
     let unit = value[split..].trim().to_ascii_lowercase();
     let multiplier = match unit.as_str() {
@@ -125,12 +155,12 @@ pub fn parse_size(input: &str) -> Result<u64, String> {
         "mb" => 1000 * 1000,
         "gb" => 1000 * 1000 * 1000,
         "tb" => 1000_u64.pow(4),
-        _ => return Err("unidade inválida; use B, KiB, MiB, GiB, TiB, KB, MB, GB ou TB".into()),
+        _ => return Err("invalid unit. Use B, KiB, MiB, GiB, TiB, KB, MB, GB, or TB".into()),
     };
     number
         .checked_mul(multiplier)
         .filter(|&bytes| bytes > 0 && bytes <= i64::MAX as u64)
-        .ok_or_else(|| "tamanho deve estar entre 1 e i64::MAX bytes".into())
+        .ok_or_else(|| "size must be between 1 and i64::MAX bytes".into())
 }
 
 #[cfg(test)]

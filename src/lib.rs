@@ -1,5 +1,5 @@
 #[cfg(not(target_os = "linux"))]
-compile_error!("dswk requer Linux (kernel >= 4.18).");
+compile_error!("dswk requires Linux (kernel >= 4.18).");
 
 pub mod batch;
 pub mod benchmark;
@@ -22,7 +22,7 @@ pub fn install_signal_handler() -> anyhow::Result<()> {
 pub fn check_cancelled() -> anyhow::Result<()> {
     anyhow::ensure!(
         !CANCELLED.load(Ordering::Relaxed),
-        "operação interrompida; os arquivos temporários foram liberados"
+        "operation interrupted. Temporary files were released"
     );
     Ok(())
 }

@@ -29,7 +29,7 @@ fn usb_address(device: &Path) -> Result<(u16, u8)> {
     } else if meta.file_type().is_char_device() {
         "char"
     } else {
-        bail!("informe um dispositivo de bloco USB ou SCSI genérico");
+        bail!("provide a USB block device or a SCSI generic device");
     };
     let id = meta.rdev();
     let sys = fs::canonicalize(format!(
@@ -44,7 +44,7 @@ fn usb_address(device: &Path) -> Result<(u16, u8)> {
             return Ok((bus.trim().parse()?, addr.trim().parse()?));
         }
     }
-    bail!("sem dispositivo USB associado a {}", device.display())
+    bail!("no USB device is associated with {}", device.display())
 }
 
 fn query(tool: &str, args: &[&str], device: &Path) -> Result<(Query, Vec<u8>)> {
@@ -54,7 +54,7 @@ fn query(tool: &str, args: &[&str], device: &Path) -> Result<(Query, Vec<u8>)> {
         .arg("--")
         .arg(device)
         .output()
-        .with_context(|| format!("executando {tool} (pacote sg3-utils)"))?;
+        .with_context(|| format!("running {tool} (sg3-utils package)"))?;
     let response = if args.contains(&"--raw") {
         output.stdout.iter().map(|b| format!("{b:02x}")).collect()
     } else {
@@ -71,19 +71,16 @@ fn query(tool: &str, args: &[&str], device: &Path) -> Result<(Query, Vec<u8>)> {
 }
 
 fn advertised(data: &[u8]) -> Result<&[u8]> {
-    ensure!(
-        data.len() >= 4 && data[1] == 0,
-        "cabeçalho VPD 0x00 inválido"
-    );
+    ensure!(data.len() >= 4 && data[1] == 0, "invalid VPD 0x00 header");
     let len = u16::from_be_bytes([data[2], data[3]]) as usize;
-    data.get(4..4 + len).context("lista VPD truncada")
+    data.get(4..4 + len).context("truncated VPD list")
 }
 
 fn validate_directory(reply: &Query, data: &[u8]) -> Result<()> {
     validate_page(0, reply, data)?;
     ensure!(
         advertised(data)?.contains(&0),
-        "diretório VPD não anuncia a página 0"
+        "VPD directory does not list page 0"
     );
     Ok(())
 }
@@ -91,16 +88,16 @@ fn validate_directory(reply: &Query, data: &[u8]) -> Result<()> {
 fn validate_page(id: u8, reply: &Query, data: &[u8]) -> Result<()> {
     ensure!(
         reply.exit_code == Some(0),
-        "consulta VPD 0x{id:02x} falhou: {}",
+        "VPD query for page 0x{id:02x} failed: {}",
         reply.diagnostic
     );
     ensure!(
         data.len() >= 4 && data[1] == id,
-        "cabeçalho VPD 0x{id:02x} inválido"
+        "invalid VPD 0x{id:02x} header"
     );
     ensure!(
         data.len() - 4 >= u16::from_be_bytes([data[2], data[3]]) as usize,
-        "página VPD 0x{id:02x} truncada"
+        "truncated VPD page 0x{id:02x}"
     );
     Ok(())
 }
@@ -152,15 +149,15 @@ fn ensure_usbmon(bus: u16) -> Result<()> {
     let result = Command::new("modprobe")
         .arg("usbmon")
         .output()
-        .context("executando modprobe para carregar usbmon (pacote kmod)")?;
+        .context("running modprobe to load usbmon (kmod package)")?;
     ensure!(
         result.status.success(),
-        "falha ao carregar usbmon; carregar módulos requer privilégio: {}",
+        "failed to load usbmon. Loading kernel modules requires elevated privileges: {}",
         String::from_utf8_lossy(&result.stderr).trim()
     );
     ensure!(
         node.try_exists()?,
-        "usbmon carregado, mas {} está indisponível neste ambiente",
+        "usbmon loaded. {} is unavailable in this environment",
         node.display()
     );
     Ok(())
@@ -174,7 +171,7 @@ fn capture_command(device: &Path, output: &Path, snaplen: &str) -> Result<Comman
         .create_new(true)
         .mode(0o600)
         .open(output)
-        .context("escolha um novo arquivo de captura")?;
+        .context("choose a new capture filename")?;
     // In both Linux usbmon link-layer headers devnum is the byte at offset 11.
     let mut command = Command::new("dumpcap");
     command
@@ -196,10 +193,10 @@ pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
     let status = capture_command(device, output, "0")?
         .args(["-a", &format!("duration:{seconds}")])
         .status()
-        .context("executando dumpcap (Wireshark)")?;
+        .context("running dumpcap (Wireshark)")?;
     ensure!(
         status.success(),
-        "dumpcap falhou ({status}); a captura pode estar incompleta"
+        "dumpcap failed ({status}). The capture may be incomplete"
     );
     Ok(())
 }
@@ -214,14 +211,14 @@ impl Capture {
             .env("LC_ALL", "C")
             .stderr(fs::File::create_new(&log)?)
             .spawn()
-            .context("executando dumpcap (Wireshark)")?;
+            .context("running dumpcap (Wireshark)")?;
         let mut capture = Self(child);
         let start = Instant::now();
         loop {
             crate::check_cancelled()?;
             capture
                 .check()
-                .with_context(|| format!("consulte {}", log.display()))?;
+                .with_context(|| format!("see {}", log.display()))?;
             // dumpcap announces the output after activation. Some versions flush
             // the pcapng section header before printing the filename.
             if output.metadata()?.len() >= 28
@@ -233,7 +230,7 @@ impl Capture {
             }
             ensure!(
                 start.elapsed() < Duration::from_secs(15),
-                "dumpcap não iniciou; consulte {}",
+                "dumpcap did not start. See {}",
                 log.display()
             );
             std::thread::sleep(Duration::from_millis(50));
@@ -242,7 +239,7 @@ impl Capture {
 
     pub fn check(&mut self) -> Result<()> {
         if let Some(status) = self.0.try_wait()? {
-            bail!("captura encerrada antes do fim dos testes ({status})");
+            bail!("capture ended before the tests finished ({status})");
         }
         Ok(())
     }
@@ -262,12 +259,15 @@ impl Capture {
         let start = Instant::now();
         loop {
             if let Some(status) = self.0.try_wait()? {
-                ensure!(status.success(), "falha ao finalizar captura ({status})");
+                ensure!(
+                    status.success(),
+                    "failed to finalize the capture ({status})"
+                );
                 return Ok(());
             }
             ensure!(
                 start.elapsed() < Duration::from_secs(10),
-                "dumpcap não finalizou a captura"
+                "dumpcap did not finalize the capture"
             );
             std::thread::sleep(Duration::from_millis(50));
         }

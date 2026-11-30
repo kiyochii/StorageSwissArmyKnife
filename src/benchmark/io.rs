@@ -49,7 +49,7 @@ pub fn run(
     let preparation_bytes = if matches!(pattern, Pattern::Random) {
         // Random sampling is with replacement; prefill every block to avoid
         // measuring reads of sparse holes and to isolate overwrite performance.
-        let bar = progress(size, "Preparando arquivo", quiet);
+        let bar = progress(size, "Preparing file", quiet);
         for offset in (0..size).step_by(block_size as usize) {
             crate::check_cancelled()?;
             fill_pattern(&mut data, seed, offset);
@@ -59,7 +59,7 @@ pub fn run(
         scratch
             .file
             .sync_data()
-            .context("falha ao sincronizar preparação")?;
+            .context("failed to sync the prepared file")?;
         bar.finish_and_clear();
         size
     } else {
@@ -70,7 +70,7 @@ pub fn run(
         let count = size / block_size;
         let mut random = Random::new(seed);
         let mut io_duration = Duration::ZERO;
-        let bar = progress(size, if writing { "Escrevendo" } else { "Lendo" }, quiet);
+        let bar = progress(size, if writing { "Writing" } else { "Reading" }, quiet);
         let wall_start = Instant::now();
         for index in 0..count {
             crate::check_cancelled()?;
@@ -95,7 +95,7 @@ pub fn run(
             scratch
                 .file
                 .sync_data()
-                .context("falha ao sincronizar escrita na mídia")?;
+                .context("failed to sync written data to storage")?;
             start.elapsed()
         } else {
             Duration::ZERO

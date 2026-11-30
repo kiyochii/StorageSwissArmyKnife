@@ -2,7 +2,7 @@
 name = "dswk"
 version = "0.1.0"
 edition = "2024"
-description = "dswk: diagnóstico e testes de armazenamento para Linux"
+description = "dswk: Linux storage diagnostics and testing"
 publish = false
 
 [dependencies]

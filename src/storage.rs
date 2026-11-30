@@ -29,28 +29,17 @@ pub struct ScratchFile {
 impl ScratchFile {
     pub fn create(directory: &Path, size: u64, block_size: u64) -> Result<Self> {
         validate_sizes(size, block_size, 4096)?;
-        let directory = fs::canonicalize(directory)
-            .with_context(|| format!("diretório inválido: {}", directory.display()))?;
-        ensure!(
-            directory.is_dir(),
-            "informe um diretório montado, nunca um dispositivo de bloco ou arquivo"
-        );
+        let directory = test_directory(directory)?;
 
         // Closing the last descriptor releases this private, unlinked file,
         // including after a crash; no user-supplied filename is overwritten.
-        let file = anonymous_file(&directory).context(
-            "não foi possível criar um arquivo temporário; verifique a permissão de escrita",
-        )?;
+        let file = anonymous_file(&directory)
+            .context("could not create a temporary file. Check write permissions")?;
         ensure!(
             file.metadata()?.is_file(),
-            "o arquivo temporário deve ser regular"
+            "the temporary file must be a regular file"
         );
-        reject_memory_filesystem(&file)?;
-        let available = available_bytes(&file)?;
-        ensure!(
-            size <= available.saturating_sub(FREE_SPACE_RESERVE),
-            "espaço insuficiente: solicitado {size} bytes, disponível {available}; mantenha 16MiB livres"
-        );
+        check_test_space(&file, size)?;
         let alignment = device_alignment(file.metadata()?.dev());
         validate_sizes(size, block_size, alignment as u64)?;
 
@@ -58,12 +47,12 @@ impl ScratchFile {
         // SAFETY: fd is a live descriptor; F_GETFL has no pointer argument.
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags == -1 {
-            return Err(io::Error::last_os_error()).context("falha ao consultar flags do arquivo");
+            return Err(io::Error::last_os_error()).context("failed to read file flags");
         }
         // SAFETY: fd remains live, and F_SETFL accepts these integer status flags.
         if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_DIRECT) } == -1 {
             return Err(io::Error::last_os_error())
-                .context("O_DIRECT indisponível neste sistema de arquivos");
+                .context("O_DIRECT is unavailable on this filesystem");
         }
         Ok(Self {
             file,
@@ -71,6 +60,26 @@ impl ScratchFile {
             alignment,
         })
     }
+}
+
+pub(crate) fn test_directory(directory: &Path) -> Result<PathBuf> {
+    let directory = fs::canonicalize(directory)
+        .with_context(|| format!("invalid directory ({})", directory.display()))?;
+    ensure!(
+        directory.is_dir(),
+        "provide a directory on a mounted filesystem"
+    );
+    Ok(directory)
+}
+
+pub(crate) fn check_test_space(file: &File, size: u64) -> Result<()> {
+    reject_memory_filesystem(file)?;
+    let available = available_bytes(file)?;
+    ensure!(
+        size <= available.saturating_sub(FREE_SPACE_RESERVE),
+        "insufficient space. Requested {size} bytes, with {available} bytes available. Keep 16 MiB free"
+    );
+    Ok(())
 }
 
 fn anonymous_file(directory: &Path) -> Result<File> {
@@ -95,7 +104,7 @@ fn anonymous_file(directory: &Path) -> Result<File> {
                 .tempfile_in(directory)?;
             let (file, path) = temporary.into_parts();
             path.close()
-                .context("não foi possível remover o nome do arquivo temporário")?;
+                .context("could not unlink the temporary file")?;
             Ok(file)
         }
         Err(error) => Err(error.into()),
@@ -103,26 +112,23 @@ fn anonymous_file(directory: &Path) -> Result<File> {
 }
 
 pub fn validate_sizes(size: u64, block: u64, alignment: u64) -> Result<()> {
-    ensure!(
-        size > 0 && size <= i64::MAX as u64,
-        "tamanho total inválido"
-    );
+    ensure!(size > 0 && size <= i64::MAX as u64, "invalid total size");
     ensure!(
         (4096..=MAX_BLOCK_SIZE).contains(&block),
-        "bloco deve ter entre 4KiB e 8MiB"
+        "block size must be between 4 KiB and 8 MiB"
     );
     ensure!(
         block.is_multiple_of(alignment),
-        "bloco deve ser múltiplo do alinhamento de {alignment} bytes"
+        "block size must be a multiple of the {alignment}-byte alignment"
     );
     ensure!(
         size.is_multiple_of(block),
-        "tamanho total deve ser múltiplo do bloco ({block} bytes)"
+        "total size must be a multiple of the block size ({block} bytes)"
     );
     Ok(())
 }
 
-fn device_alignment(device: u64) -> usize {
+pub(crate) fn device_alignment(device: u64) -> usize {
     let major = libc::major(device);
     let minor = libc::minor(device);
     let path = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
@@ -147,13 +153,13 @@ fn reject_memory_filesystem(file: &File) -> Result<()> {
     let mut info = MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: info has the correct layout and sufficient writable storage; fd is live.
     if unsafe { libc::fstatfs(file.as_raw_fd(), info.as_mut_ptr()) } == -1 {
-        return Err(io::Error::last_os_error()).context("falha ao consultar sistema de arquivos");
+        return Err(io::Error::last_os_error()).context("failed to inspect the filesystem");
     }
     // SAFETY: successful fstatfs initialized the structure.
     let kind = unsafe { info.assume_init() }.f_type;
     ensure!(
         !matches!(kind, 0x0102_1994 | 0x8584_58f6 | 0x9fa0 | 0x6265_6572),
-        "sistema de arquivos em memória/virtual não mede a mídia; escolha um diretório em disco"
+        "choose a directory on disk to measure storage performance"
     );
     Ok(())
 }
@@ -162,7 +168,7 @@ pub fn available_bytes(file: &File) -> Result<u64> {
     let mut info = MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: info points to storage for statvfs; fd belongs to the live file.
     if unsafe { libc::fstatvfs(file.as_raw_fd(), info.as_mut_ptr()) } == -1 {
-        return Err(io::Error::last_os_error()).context("falha ao consultar espaço livre");
+        return Err(io::Error::last_os_error()).context("failed to check free space");
     }
     // SAFETY: successful fstatvfs initialized info.
     let info = unsafe { info.assume_init() };
@@ -171,16 +177,11 @@ pub fn available_bytes(file: &File) -> Result<u64> {
 }
 
 pub fn write_block(file: &File, data: &[u8], offset: u64) -> Result<()> {
-    transfer(
-        data.len(),
-        || file.write_at(data, offset),
-        "escrita",
-        offset,
-    )
+    transfer(data.len(), || file.write_at(data, offset), "write", offset)
 }
 
 pub fn read_block(file: &File, data: &mut [u8], offset: u64) -> Result<()> {
-    transfer(data.len(), || file.read_at(data, offset), "leitura", offset)
+    transfer(data.len(), || file.read_at(data, offset), "read", offset)
 }
 
 fn transfer(
@@ -192,10 +193,10 @@ fn transfer(
     loop {
         match action() {
             Ok(count) if count == length => return Ok(()),
-            Ok(count) => bail!("{operation} incompleta no offset {offset}: {count}/{length} bytes"),
+            Ok(count) => bail!("incomplete {operation} at offset {offset}: {count}/{length} bytes"),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => crate::check_cancelled()?,
             Err(error) => return Err(error).with_context(|| format!(
-                "falha de {operation} no offset {offset}; verifique espaço, permissões e suporte/alinhamento de O_DIRECT"
+                "{operation} failed at offset {offset}. Check free space, permissions, and O_DIRECT support and alignment"
             )),
         }
     }

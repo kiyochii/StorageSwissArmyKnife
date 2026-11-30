@@ -1,3 +1,5 @@
+use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -8,14 +10,20 @@ use dswk::output::{self, Report};
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match execute(&cli) {
-        Ok(report) => {
+        Ok((report, saved)) => {
             let output = if cli.json {
                 output::json::write(std::io::stdout().lock(), &report)
             } else {
-                output::console::write(std::io::stdout().lock(), &report)
+                let mut stdout = std::io::stdout().lock();
+                output::console::write(&mut stdout, &report).and_then(|()| {
+                    if let Some(directory) = saved {
+                        writeln!(stdout, "Results saved to {}", directory.display())?;
+                    }
+                    Ok(())
+                })
             };
             if let Err(error) = output {
-                eprintln!("erro ao emitir relatório: {error:#}");
+                eprintln!("failed to write report: {error:#}");
                 return ExitCode::FAILURE;
             }
             if report.passed() {
@@ -28,30 +36,39 @@ fn main() -> ExitCode {
             if cli.json {
                 let _ = output::json::error(std::io::stdout().lock(), &format!("{error:#}"));
             } else {
-                eprintln!("erro: {error:#}");
+                eprintln!("error: {error:#}");
             }
             ExitCode::FAILURE
         }
     }
 }
 
-fn execute(cli: &Cli) -> Result<Report> {
+fn execute(cli: &Cli) -> Result<(Report, Option<PathBuf>)> {
     dswk::install_signal_handler()?;
-    Ok(match &cli.command {
+    let report = match &cli.command {
         Command::Batch {
             device,
             filesystem,
-            output,
+            reports,
             level,
-        } => Report::Batch(dswk::batch::run(device, filesystem, output, level)?),
+        } => Report::Batch(dswk::batch::run(
+            device,
+            filesystem,
+            reports.output.as_deref(),
+            level,
+        )?),
         Command::ScsiScan { device } => Report::ScsiScan(dswk::scsi::scan(device)?),
         Command::ScsiCapture {
             device,
             output,
             seconds,
         } => {
-            dswk::scsi::capture(device, output, *seconds)?;
-            Report::ScsiCapture(output.clone())
+            let path = match output {
+                Some(path) => path.clone(),
+                None => output::create_test_directory(None, "dswk-test-")?.join("scsi.pcapng"),
+            };
+            dswk::scsi::capture(device, &path, *seconds)?;
+            Report::ScsiCapture(path)
         }
         Command::List => Report::List(dswk::metadata::reader::list()?),
         Command::Info { device } => Report::Info(Box::new(dswk::metadata::reader::info(device)?)),
@@ -61,6 +78,7 @@ fn execute(cli: &Cli) -> Result<Report> {
             pattern,
             block_size,
             seed,
+            ..
         } => Report::BenchIo(dswk::benchmark::io::run(
             directory,
             *size,
@@ -69,10 +87,20 @@ fn execute(cli: &Cli) -> Result<Report> {
             *seed,
             cli.json,
         )?),
+        Command::BenchSmallFiles {
+            directory,
+            file_size,
+            files,
+            seed,
+            ..
+        } => Report::BenchSmallFiles(dswk::benchmark::small_files::run(
+            directory, *file_size, *files, *seed, cli.json,
+        )?),
         Command::Integrity {
             directory,
             size,
             seed,
+            ..
         } => Report::Integrity(dswk::integrity::checker::run(
             directory, *size, *seed, cli.json,
         )?),
@@ -80,11 +108,22 @@ fn execute(cli: &Cli) -> Result<Report> {
             device,
             filesystem,
             iterations,
+            ..
         } => Report::BenchMount(dswk::benchmark::mount::run(
             device,
             filesystem,
             *iterations,
             cli.json,
         )?),
-    })
+    };
+    let saved = match &cli.command {
+        Command::BenchIo { reports, .. }
+        | Command::BenchSmallFiles { reports, .. }
+        | Command::Integrity { reports, .. }
+        | Command::BenchMount { reports, .. } => {
+            Some(output::save_test(&report, reports.output.as_deref())?)
+        }
+        _ => None,
+    };
+    Ok((report, saved))
 }

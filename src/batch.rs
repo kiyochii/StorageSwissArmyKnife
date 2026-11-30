@@ -1,13 +1,14 @@
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Serialize;
 
-use crate::benchmark::{io, mount};
+use crate::benchmark::{io, mount, small_files};
 use crate::cli::{BatchLevel, Pattern};
+use crate::output::{self, speed_chart};
 use crate::{integrity::checker, metadata::reader, scsi, storage::MIB};
 
 #[derive(Debug, Serialize)]
@@ -30,7 +31,9 @@ fn sample(label: impl Into<String>, seconds: f64) -> Sample {
 }
 
 fn save(directory: &Path, name: &str, value: &impl Serialize) -> Result<()> {
-    serde_json::to_writer_pretty(File::create_new(directory.join(name))?, value)?;
+    let mut file = BufWriter::new(File::create_new(directory.join(name))?);
+    serde_json::to_writer_pretty(&mut file, value)?;
+    file.flush()?;
     Ok(())
 }
 
@@ -42,27 +45,38 @@ fn exercise_io(
     stages: &mut Vec<Sample>,
 ) -> Result<()> {
     for (label, pattern, name) in [
-        ("sequencial", Pattern::Sequential, "sequencial.json"),
-        ("aleatória", Pattern::Random, "aleatorio.json"),
+        ("Sequential", Pattern::Sequential, "sequential.json"),
+        ("Random", Pattern::Random, "random.json"),
     ] {
         capture.check()?;
         let io = io::run(path, size, pattern.default_block_size(), pattern, 42, true)?;
-        stages.push(sample(format!("Escrita {label}"), io.write.wall_seconds));
-        stages.push(sample(format!("Leitura {label}"), io.read.wall_seconds));
+        stages.push(sample(format!("{label} writes"), io.write.wall_seconds));
+        stages.push(sample(format!("{label} reads"), io.read.wall_seconds));
         save(directory, name, &io)?;
     }
     capture.check()?;
+    let files = (size / small_files::DEFAULT_FILE_SIZE) as u32;
+    let report = small_files::run(path, small_files::DEFAULT_FILE_SIZE, files, 42, true)?;
+    stages.push(sample("Small-file writes", report.wall_seconds));
+    save(directory, "small-files.json", &report)?;
+    speed_chart::write(&directory.join(speed_chart::FILENAME), &report)?;
+    capture.check()?;
     let integrity = checker::run(path, size, 42, true)?;
-    stages.push(sample("Integridade", integrity.elapsed_seconds));
-    save(directory, "integridade.json", &integrity)?;
+    stages.push(sample("Integrity", integrity.elapsed_seconds));
+    save(directory, "integrity.json", &integrity)?;
     ensure!(
         integrity.verified,
-        "divergência de dados no teste de integridade"
+        "data mismatch during the integrity test"
     );
     Ok(())
 }
 
-pub fn run(device: &Path, filesystem: &str, output: &Path, level: &BatchLevel) -> Result<Summary> {
+pub fn run(
+    device: &Path,
+    filesystem: &str,
+    output: Option<&Path>,
+    level: &BatchLevel,
+) -> Result<Summary> {
     let (profile, cycles, size) = if level.high {
         ("high", 30, 256 * MIB)
     } else if level.medium {
@@ -70,10 +84,7 @@ pub fn run(device: &Path, filesystem: &str, output: &Path, level: &BatchLevel) -
     } else {
         ("low", 3, 8 * MIB)
     };
-    let directory = tempfile::Builder::new()
-        .prefix("dswk-batch-")
-        .tempdir_in(fs::canonicalize(output).context("diretório de saída inválido")?)?
-        .keep();
+    let directory = output::create_test_directory(output, "dswk-batch-")?;
     let mut stages = Vec::new();
     let mut mounts = Vec::new();
     let mut vpd_error = None;
@@ -86,10 +97,7 @@ pub fn run(device: &Path, filesystem: &str, output: &Path, level: &BatchLevel) -
             save(&directory, "info.json", &reader::info(device)?)?;
             let scan_start = Instant::now();
             let (inventory, validation) = scsi::scan_validated(device)?;
-            stages.push(sample(
-                "Consulta SCSI / VPD",
-                scan_start.elapsed().as_secs_f64(),
-            ));
+            stages.push(sample("SCSI VPD query", scan_start.elapsed().as_secs_f64()));
             save(&directory, "vpd.json", &inventory)?;
             vpd_error = validation.as_ref().err().map(ToString::to_string);
             capture.check()?;
@@ -106,39 +114,39 @@ pub fn run(device: &Path, filesystem: &str, output: &Path, level: &BatchLevel) -
             )?;
             for (i, cycle) in mount_report.samples.iter().enumerate() {
                 mounts.push(sample(
-                    format!("Montagem {}", i + 1),
+                    format!("Mount {}", i + 1),
                     cycle.mount_ns as f64 / 1e9,
                 ));
                 mounts.push(sample(
-                    format!("Desmontagem {}", i + 1),
+                    format!("Unmount {}", i + 1),
                     cycle.unmount_ns as f64 / 1e9,
                 ));
             }
-            save(&directory, "montagens.json", &mount_report)?;
+            save(&directory, "mounts.json", &mount_report)?;
             io_result.and(validation)
         });
-        stages.push(sample("Janela de captura", start.elapsed().as_secs_f64()));
+        stages.push(sample("Capture window", start.elapsed().as_secs_f64()));
         result
     })();
-    stages.push(sample("Batelada completa", start.elapsed().as_secs_f64()));
+    stages.push(sample("Full batch run", start.elapsed().as_secs_f64()));
     let error = result.err().map(|error| format!("{error:#}"));
     let report = serde_json::json!({
         "profile": profile, "device": device, "filesystem": filesystem,
         "cycles": cycles, "size_bytes": size, "stages": stages, "mounts": mounts,
         "error": error, "vpd_error": vpd_error
     });
-    save(&directory, "resumo.json", &report)?;
+    save(&directory, "summary.json", &report)?;
     plot(
-        &directory.join("tempos.svg"),
-        "Duração por operação",
+        &directory.join("timings.svg"),
+        "Duration by operation",
         &stages,
         1.,
         "s",
     )?;
     if !mounts.is_empty() {
         plot(
-            &directory.join("montagens.svg"),
-            "Montagem e desmontagem por ciclo",
+            &directory.join("mounts.svg"),
+            "Mount and unmount times by cycle",
             &mounts,
             1000.,
             "ms",

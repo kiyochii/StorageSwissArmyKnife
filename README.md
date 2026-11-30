@@ -1,10 +1,10 @@
 # dswk
 
-Ferramenta de linha de comando para Linux. Use o `dswk` para identificar discos e partições, medir a velocidade de leitura e escrita, verificar a integridade dos dados gravados e diagnosticar dispositivos USB.
+A Linux command-line tool for identifying disks and partitions, measuring read and write performance, checking written data, and diagnosing USB devices.
 
-## Instalação
+## Installation
 
-Com Rust estável e Cargo instalados, execute na pasta do projeto. Em Debian ou Ubuntu, o primeiro comando instala as dependências de compilação.
+With stable Rust and Cargo installed, run these commands from the project directory. On Debian or Ubuntu, the first command installs the build dependencies.
 
 ```sh
 sudo apt-get install build-essential pkg-config libudev-dev
@@ -12,71 +12,81 @@ cargo build --release --locked
 ./target/release/dswk --help
 ```
 
-Os exemplos abaixo usam o executável gerado nessa pasta. Para consultar as opções de um comando, use `./target/release/dswk <comando> --help`.
+The examples below use the executable built in this directory. To see a command's options, run `./target/release/dswk <command> --help`.
 
-## Identificar o dispositivo
+## Identify a device
 
-Comece com `list`. Confira o modelo, o tamanho e o ponto de montagem para escolher o destino. Nos exemplos, substitua `/dev/sdX` pelo disco, `/dev/sdX1` pela partição e `/media/usuario/USB` pelo diretório onde o volume está montado.
+Start with `list`. Check the model, size, and mount point to choose a destination. In the examples, replace `/dev/sdX` with the disk, `/dev/sdX1` with a partition, and `/media/user/USB` with the mounted volume's directory.
 
 ```sh
 ./target/release/dswk list
 ./target/release/dswk info /dev/sdX
 ```
 
-Essas consultas apenas leem informações. Para salvar o resultado de qualquer comando, acrescente `--json`, como em `./target/release/dswk list --json > discos.json`.
+These commands only read information. To redirect a command's JSON output, add `--json`, as in `./target/release/dswk list --json > devices.json`.
 
-## Medir desempenho e verificar integridade
+## Report locations
 
-Escolha um diretório existente no volume montado, com permissão de escrita e suporte a I/O direto (`O_DIRECT`). Os dois comandos criam um arquivo temporário e precisam de espaço livre para o tamanho indicado mais 16 MiB de reserva.
+Individual tests and batch runs save results in `./results/test1`, `./results/test2`, and so on, relative to the command's working directory. Each run uses the first available number. To choose another location, pass `--output` with an existing directory where the tool can create a dedicated run folder. Individual tests save `report.json` and also print their results in the terminal. The `--json` option keeps terminal output in JSON.
+
+## Measure performance and check integrity
+
+Choose an existing directory on the mounted volume with write access and support for direct I/O (`O_DIRECT`). The tests create temporary files and require the requested amount of free space, plus a 16 MiB reserve.
 
 ```sh
-./target/release/dswk bench-io /media/usuario/USB --size 256MiB
-./target/release/dswk bench-io /media/usuario/USB --size 256MiB --pattern random
-./target/release/dswk integrity /media/usuario/USB --size 2GiB
+./target/release/dswk bench-io /media/user/USB --size 256MiB
+./target/release/dswk bench-io /media/user/USB --size 256MiB --pattern random
+./target/release/dswk integrity /media/user/USB --size 2GiB
 ```
 
-`bench-io` mede escrita e leitura em MB/s, operações por segundo (IOPS) e latência média. O primeiro exemplo usa acesso sequencial e o segundo, aleatório.
+`bench-io` measures read and write speeds in MB/s, operations per second (IOPS), and average latency. The first example uses sequential access and the second uses random access.
 
-`integrity` grava e relê a quantidade indicada em `--size`, em múltiplos de 1 MiB. O resultado cobre apenas os bytes testados. Se suspeitar de defeito ou capacidade adulterada, faça uma cópia dos dados importantes antes de gravar na mídia.
+```sh
+./target/release/dswk bench-small-files /media/user/USB --file-size 64KiB --files 1024
+```
 
-## Medir o tempo de montagem
+`bench-small-files` writes distinct files one at a time using `O_DIRECT`. Each sample measures file creation, writing, synchronization, and closing. Temporary files remain on the volume until the sequence finishes. Reserve enough space for all files plus 16 MiB. The report records elapsed time and the speed of each file in MB/s. Open `small-files.svg` in the run folder to see how speed changes with write order.
 
-Use uma partição desmontada e informe seu sistema de arquivos. O teste requer `CAP_SYS_ADMIN` e mede ciclos de montagem somente leitura e desmontagem. Aceita `ext4`, `vfat`, `exfat`, `btrfs` e `xfs`.
+`integrity` writes and reads back the amount specified by `--size`, in multiples of 1 MiB. The result covers only the tested bytes. If you suspect a defect or counterfeit capacity, back up important data before writing to the media.
+
+## Measure mount time
+
+Use an unmounted partition and specify its filesystem. The test requires `CAP_SYS_ADMIN` and measures read-only mount and unmount cycles. Supported filesystems are `ext4`, `vfat`, `exfat`, `btrfs`, and `xfs`.
 
 ```sh
 sudo ./target/release/dswk bench-mount /dev/sdX1 --filesystem ext4 --iterations 5
 ```
 
-## Diagnosticar um dispositivo USB
+## Diagnose a USB device
 
-`scsi-scan` usa `sg3-utils` para consultar as páginas de identificação (VPD) e os comandos SCSI anunciados pelo dispositivo. `scsi-capture` usa `dumpcap` (Wireshark) e precisa de acesso à interface `usbmon`. Se o módulo precisar ser carregado, a ferramenta usa `modprobe` (pacote `kmod`).
+`scsi-scan` uses `sg3-utils` to query Vital Product Data (VPD) pages and the SCSI commands advertised by the device. `scsi-capture` uses `dumpcap` (Wireshark) and requires access to the `usbmon` interface. If the module needs to be loaded, the tool uses `modprobe` (from the `kmod` package).
 
-Para registrar as consultas, inicie a captura em um terminal e escolha um nome de arquivo novo.
-
-```sh
-sudo ./target/release/dswk scsi-capture /dev/sdX --seconds 120 --output sessao.pcapng
-```
-
-Com a captura em andamento, execute o inventário em outro terminal.
+To record queries, start a capture in one terminal. Use `--output` to choose a new filename. Without this option, the capture is saved to `./results/testN/scsi.pcapng`.
 
 ```sh
-sudo ./target/release/dswk scsi-scan /dev/sdX --json > inventario.json
+sudo ./target/release/dswk scsi-capture /dev/sdX --seconds 120 --output session.pcapng
 ```
 
-Abra o arquivo `.pcapng` no Wireshark. A captura pode incluir dados do volume. Encerre-a antes de reconectar o dispositivo, pois o endereço USB pode mudar.
-
-## Executar todos os testes em uma partição USB
-
-`batch` reúne a captura USB, o inventário SCSI e os testes de montagem, desempenho e integridade. Use uma partição USB de teste desmontada. Após os ciclos de montagem somente leitura, a ferramenta monta a partição com escrita para os testes em arquivos temporários.
+While the capture is running, query the device inventory in another terminal.
 
 ```sh
-sudo ./target/release/dswk batch /dev/sdX1 --filesystem ext4 --low --output .
+sudo ./target/release/dswk scsi-scan /dev/sdX --json > inventory.json
 ```
 
-| Perfil | Ciclos de montagem e desmontagem | Arquivo por teste |
-| --- | ---: | ---: |
-| `--low` | 3 | 8 MiB |
-| `--medium` | 10 | 64 MiB |
-| `--high` | 30 | 256 MiB |
+Open the `.pcapng` file in Wireshark. The capture may include volume data. Stop the capture before reconnecting the device, since its USB address may change.
 
-Em `--output`, indique um diretório existente fora da partição testada. O exemplo usa a pasta atual. Cada execução cria uma subpasta com os relatórios JSON, a captura e os gráficos de tempo. Consulte `resumo.json` para ver o resultado ou identificar a etapa que falhou.
+## Run all tests on a USB partition
+
+`batch` combines USB capture, SCSI inventory, mount, performance, and integrity tests. Use an unmounted USB partition intended for testing. After the read-only mount cycles, the tool mounts the partition read-write for tests using temporary files.
+
+```sh
+sudo ./target/release/dswk batch /dev/sdX1 --filesystem ext4 --low
+```
+
+| Profile | Mount and unmount cycles | Data per test | 64 KiB files in the write test |
+| --- | ---: | ---: | ---: |
+| `--low` | 3 | 8 MiB | 128 |
+| `--medium` | 10 | 64 MiB | 1,024 |
+| `--high` | 30 | 256 MiB | 4,096 |
+
+Run the command from a directory outside the tested partition. If you use `--output`, choose an existing directory outside that partition. The run folder contains JSON reports, the capture, and charts. See `summary.json` for results or to identify a failed stage. The small-file write test produces `small-files.json` and `small-files.svg`.

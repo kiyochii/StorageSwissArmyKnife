@@ -46,7 +46,7 @@ pub struct MountEntry {
 
 pub fn list() -> Result<Vec<DeviceInfo>> {
     let mounts = read_mounts()?;
-    let mut enumerator = udev::Enumerator::new().context("falha ao inicializar libudev")?;
+    let mut enumerator = udev::Enumerator::new().context("failed to initialize libudev")?;
     enumerator.match_subsystem("block")?;
     let devices: Vec<_> = enumerator.scan_devices()?.collect();
     let mut result = Vec::new();
@@ -71,11 +71,11 @@ pub fn list() -> Result<Vec<DeviceInfo>> {
 }
 
 pub fn info(path: &Path) -> Result<DeviceInfo> {
-    let metadata = fs::metadata(path)
-        .with_context(|| format!("não foi possível acessar {}", path.display()))?;
+    let metadata =
+        fs::metadata(path).with_context(|| format!("could not access {}", path.display()))?;
     ensure!(
         metadata.file_type().is_block_device(),
-        "{} não é um dispositivo de bloco",
+        "{} is not a block device",
         path.display()
     );
     let device = Device::from_devnum(udev::DeviceType::Block, metadata.rdev())?;
@@ -239,8 +239,7 @@ fn probe_partition_table(path: &Path, logical_sector: u64) -> Option<String> {
 }
 
 pub fn read_mounts() -> Result<Vec<MountEntry>> {
-    let data =
-        fs::read("/proc/self/mountinfo").context("não foi possível ler /proc/self/mountinfo")?;
+    let data = fs::read("/proc/self/mountinfo").context("could not read /proc/self/mountinfo")?;
     parse_mountinfo(&data)
 }
 
@@ -251,13 +250,15 @@ pub fn parse_mountinfo(data: &[u8]) -> Result<Vec<MountEntry>> {
         let separator = fields
             .iter()
             .position(|&s| s == b"-")
-            .context("mountinfo sem separador")?;
+            .context("missing mountinfo separator")?;
         ensure!(
             separator >= 6 && fields.len() >= separator + 4,
-            "mountinfo incompleto"
+            "incomplete mountinfo entry"
         );
         let device = std::str::from_utf8(fields[2])?;
-        let (major, minor) = device.split_once(':').context("major:minor inválido")?;
+        let (major, minor) = device
+            .split_once(':')
+            .context("invalid major:minor value")?;
         entries.push(MountEntry {
             major: major.parse()?,
             minor: minor.parse()?,
