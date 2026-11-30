@@ -1,6 +1,7 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("dswk requer Linux (kernel >= 4.18).");
 
+pub mod batch;
 pub mod benchmark;
 pub mod cli;
 pub mod integrity;

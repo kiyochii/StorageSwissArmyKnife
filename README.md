@@ -146,3 +146,35 @@ dswk scsi-scan /dev/sdb --json > inventario.json
 O comando usa a interface usbmon do barramento e tenta carregar o módulo automaticamente com `modprobe` (pacote `kmod`) se ela estiver ausente. Carregar o módulo exige privilégio, e a captura precisa de acesso à interface. Abra o PCAPNG no Wireshark para inspecionar horários, comandos, dados e respostas. O filtro usa o barramento e o endereço USB da conexão atual. Encerre a captura antes de reconectar o dispositivo, pois o endereço pode mudar ou ser reutilizado. O arquivo inclui tráfego de todas as interfaces do dispositivo e pode conter dados do volume. Perdas no host e limites de captura do usbmon podem deixar transferências incompletas.
 
 O inventário consulta a página VPD 0x00, lê as páginas anunciadas e solicita REPORT SUPPORTED OPERATION CODES. Respostas VPD estão em hexadecimal e os identificadores da lista `pages` são numéricos (128 = 0x80, 131 = 0x83). Cada consulta preserva o código de saída do utilitário e seu diagnóstico. Uma página ausente da lista é **não anunciada**. Se a página 0x00 falhar, a cobertura VPD fica indeterminada.
+
+### Batelada em uma partição USB
+
+Compile com `cargo build --release`. Escolha uma partição USB de teste desmontada
+e informe o tipo do sistema de arquivos. O exemplo usa ext4 e grava os resultados
+no diretório atual.
+
+```sh
+sudo ./target/release/dswk batch /dev/sdX1 --filesystem ext4 --low
+```
+
+| Perfil | Ciclos de montagem e desmontagem | Tamanho do arquivo por teste |
+|---|---:|---:|
+| `--low` | 3 | 8 MiB |
+| `--medium` | 10 | 64 MiB |
+| `--high` | 30 | 256 MiB |
+
+Cada execução inicia o dumpcap filtrado pelo endereço USB, coleta metadados,
+consulta os opcodes e valida o código e o comprimento das páginas VPD
+anunciadas. Se o dispositivo rejeitar uma página VPD, a falha fica registrada
+e os demais testes prosseguem. Após os ciclos somente leitura, o programa monta a mesma partição
+com escrita em um namespace privado. Executa I/O direto sequencial e aleatório
+e verifica a integridade em arquivos temporários. O volume precisa comportar
+o arquivo do perfil mais a reserva de 16 MiB. A batelada requer as permissões
+e ferramentas de `bench-mount`, `scsi-scan` e `scsi-capture`.
+
+Use `--output DIRETÓRIO` para escolher uma pasta existente fora da partição
+testada. Cada execução cria uma subpasta exclusiva com relatórios JSON,
+`scsi.pcapng` (primeiros 256 bytes por transferência), `tempos.svg` com as
+durações em segundos e `montagens.svg` com os tempos por ciclo em milissegundos.
+A janela de captura e o total incluem as operações individuais. Em caso de
+falha, consulte `resumo.json` e os artefatos das etapas concluídas.

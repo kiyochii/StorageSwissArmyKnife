@@ -121,3 +121,35 @@ fn direct_io_roundtrip_and_cleanup() {
         assert!(output.stderr.is_empty());
     }
 }
+
+#[test]
+fn batch_requires_one_level_and_preserves_failure_report() {
+    let output = tempfile::tempdir().unwrap();
+    for flags in [vec![], vec!["--low", "--medium"], vec!["--high"]] {
+        let result = dswk()
+            .args([
+                "--json",
+                "batch",
+                "/dev/null",
+                "--filesystem",
+                "ext4",
+                "--output",
+            ])
+            .arg(output.path())
+            .args(&flags)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        if flags.len() != 1 {
+            assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+            continue;
+        }
+        let response: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let path = std::path::Path::new(response["result"]["directory"].as_str().unwrap());
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path.join("resumo.json")).unwrap()).unwrap();
+        assert_eq!(report["profile"], "high");
+        assert!(report["error"].is_string());
+        assert!(path.join("tempos.svg").is_file());
+    }
+}

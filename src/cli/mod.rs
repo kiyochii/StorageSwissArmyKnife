@@ -20,6 +20,17 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Executa a batelada completa em uma partição USB desmontada.
+    Batch {
+        device: PathBuf,
+        #[arg(long)]
+        filesystem: String,
+        /// Diretório existente onde criar a pasta exclusiva da execução.
+        #[arg(long, default_value = ".")]
+        output: PathBuf,
+        #[command(flatten)]
+        level: BatchLevel,
+    },
     /// Consulta páginas VPD e opcodes anunciados pelo dispositivo.
     ScsiScan { device: PathBuf },
     /// Captura transferências USB do dispositivo em PCAPNG com timestamps.
@@ -66,6 +77,17 @@ pub enum Command {
         #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=1000))]
         iterations: u32,
     },
+}
+
+#[derive(Debug, clap::Args)]
+#[group(required = true, multiple = false)]
+pub struct BatchLevel {
+    #[arg(long)]
+    pub low: bool,
+    #[arg(long)]
+    pub medium: bool,
+    #[arg(long)]
+    pub high: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, ValueEnum)]

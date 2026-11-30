@@ -33,6 +33,20 @@ pub struct MountReport {
 }
 
 pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Result<MountReport> {
+    with_cycles(device, filesystem, iterations, quiet, None)
+}
+
+type Workload<'a> = &'a mut dyn FnMut(&Path) -> Result<()>;
+
+/// Run the read-only measurements, then optionally use the same pinned partition
+/// for a separate writable mount in this private namespace.
+pub(crate) fn with_cycles(
+    device: &Path,
+    filesystem: &str,
+    iterations: u32,
+    quiet: bool,
+    mut workload: Option<Workload<'_>>,
+) -> Result<MountReport> {
     ensure!(
         (1..=1000).contains(&iterations),
         "iterações devem estar entre 1 e 1000"
@@ -74,19 +88,26 @@ pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Res
     };
     let bar = progress(iterations as u64, "Montando / desmontando", quiet);
     let mut samples = Vec::with_capacity(iterations as usize);
-    for _ in 0..iterations {
+    let mounts = iterations + u32::from(workload.is_some());
+    for index in 0..mounts {
+        let writable = index == iterations;
+        let flags = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
         crate::check_cancelled()?;
         ensure_unused(devnum, &sysfs)?;
         let start = Instant::now();
         // SAFETY: all arguments are NUL-terminated and live through the syscall.
-        // MS_RDONLY plus filesystem-specific options suppress journal replay.
+        // Read-only measurements use filesystem-specific journal suppression.
         let code = unsafe {
             libc::mount(
                 source_path.as_ptr(),
                 guard.target.as_ptr(),
                 filesystem_c.as_ptr(),
-                libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
-                options.as_ptr().cast(),
+                flags | if writable { 0 } else { libc::MS_RDONLY },
+                if writable {
+                    ptr::null()
+                } else {
+                    options.as_ptr().cast()
+                },
             )
         };
         let mount_ns = start.elapsed().as_nanos() as u64;
@@ -96,6 +117,10 @@ pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Res
             );
         }
         guard.mounted = true;
+        if writable {
+            let directory = guard.directory.as_ref().expect("live mount directory");
+            workload.as_mut().expect("writable cycle has workload")(directory.path())?;
+        }
         let start = Instant::now();
         // SAFETY: target identifies this process's live temporary mount.
         let code = unsafe { libc::umount2(guard.target.as_ptr(), 0) };
@@ -105,6 +130,9 @@ pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Res
                 .context("umount falhou; dispositivo ocupado ou permissão insuficiente");
         }
         guard.mounted = false;
+        if writable {
+            break;
+        }
         samples.push(MountSample {
             mount_ns,
             unmount_ns,

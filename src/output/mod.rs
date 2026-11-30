@@ -13,6 +13,7 @@ use crate::metadata::reader::DeviceInfo;
 #[derive(Debug, Serialize)]
 #[serde(tag = "command", content = "result", rename_all = "kebab-case")]
 pub enum Report {
+    Batch(crate::batch::Summary),
     ScsiScan(crate::scsi::Inventory),
     ScsiCapture(std::path::PathBuf),
     List(Vec<DeviceInfo>),
@@ -24,6 +25,9 @@ pub enum Report {
 
 impl Report {
     pub fn passed(&self) -> bool {
+        if let Self::Batch(summary) = self {
+            return summary.error.is_none();
+        }
         !matches!(self, Self::Integrity(report) if !report.verified)
     }
 }

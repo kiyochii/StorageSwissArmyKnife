@@ -1,7 +1,8 @@
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -78,10 +79,41 @@ fn advertised(data: &[u8]) -> Result<&[u8]> {
     data.get(4..4 + len).context("lista VPD truncada")
 }
 
+fn validate_directory(reply: &Query, data: &[u8]) -> Result<()> {
+    validate_page(0, reply, data)?;
+    ensure!(
+        advertised(data)?.contains(&0),
+        "diretório VPD não anuncia a página 0"
+    );
+    Ok(())
+}
+
+fn validate_page(id: u8, reply: &Query, data: &[u8]) -> Result<()> {
+    ensure!(
+        reply.exit_code == Some(0),
+        "consulta VPD 0x{id:02x} falhou: {}",
+        reply.diagnostic
+    );
+    ensure!(
+        data.len() >= 4 && data[1] == id,
+        "cabeçalho VPD 0x{id:02x} inválido"
+    );
+    ensure!(
+        data.len() - 4 >= u16::from_be_bytes([data[2], data[3]]) as usize,
+        "página VPD 0x{id:02x} truncada"
+    );
+    Ok(())
+}
+
 pub fn scan(device: &Path) -> Result<Inventory> {
+    Ok(scan_validated(device)?.0)
+}
+
+pub(crate) fn scan_validated(device: &Path) -> Result<(Inventory, Result<()>)> {
     usb_address(device)?;
     let (mut vpd_directory, data) = query("sg_vpd", &["--page=0", "--raw"], device)?;
     let mut pages = Vec::new();
+    let mut validation = validate_directory(&vpd_directory, &data);
     if vpd_directory.exit_code == Some(0) {
         match advertised(&data) {
             Ok(ids) => {
@@ -90,7 +122,10 @@ pub fn scan(device: &Path) -> Result<Inventory> {
                         continue;
                     }
                     let arg = format!("--page=0x{id:02x}");
-                    let (reply, _) = query("sg_vpd", &[&arg, "--raw"], device)?;
+                    let (reply, raw) = query("sg_vpd", &[&arg, "--raw"], device)?;
+                    if validation.is_ok() {
+                        validation = validate_page(id, &reply, &raw);
+                    }
                     pages.push((id, reply));
                 }
             }
@@ -98,12 +133,15 @@ pub fn scan(device: &Path) -> Result<Inventory> {
         }
     }
     let (reported_opcodes, _) = query("sg_opcodes", &[], device)?;
-    Ok(Inventory {
-        device: device.into(),
-        vpd_directory,
-        pages,
-        reported_opcodes,
-    })
+    Ok((
+        Inventory {
+            device: device.into(),
+            vpd_directory,
+            pages,
+            reported_opcodes,
+        },
+        validation,
+    ))
 }
 
 fn ensure_usbmon(bus: u16) -> Result<()> {
@@ -128,7 +166,7 @@ fn ensure_usbmon(bus: u16) -> Result<()> {
     Ok(())
 }
 
-pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
+fn capture_command(device: &Path, output: &Path, snaplen: &str) -> Result<Command> {
     let (bus, address) = usb_address(device)?;
     ensure_usbmon(bus)?;
     let file = OpenOptions::new()
@@ -138,20 +176,25 @@ pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
         .open(output)
         .context("escolha um novo arquivo de captura")?;
     // In both Linux usbmon link-layer headers devnum is the byte at offset 11.
-    let status = Command::new("dumpcap")
+    let mut command = Command::new("dumpcap");
+    command
         .args([
             "-i",
             &format!("usbmon{bus}"),
             "-f",
             &format!("link[11] == {address}"),
             "-s",
-            "0",
-            "-a",
-            &format!("duration:{seconds}"),
+            snaplen,
             "-w",
             "-",
         ])
-        .stdout(file)
+        .stdout(file);
+    Ok(command)
+}
+
+pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
+    let status = capture_command(device, output, "0")?
+        .args(["-a", &format!("duration:{seconds}")])
         .status()
         .context("executando dumpcap (Wireshark)")?;
     ensure!(
@@ -159,6 +202,85 @@ pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
         "dumpcap falhou ({status}); a captura pode estar incompleta"
     );
     Ok(())
+}
+
+pub(crate) struct Capture(Child);
+
+impl Capture {
+    pub fn start(device: &Path, directory: &Path) -> Result<Self> {
+        let output = directory.join("scsi.pcapng");
+        let log = directory.join("dumpcap.log");
+        let child = capture_command(device, &output, "256")?
+            .env("LC_ALL", "C")
+            .stderr(fs::File::create_new(&log)?)
+            .spawn()
+            .context("executando dumpcap (Wireshark)")?;
+        let mut capture = Self(child);
+        let start = Instant::now();
+        loop {
+            crate::check_cancelled()?;
+            capture
+                .check()
+                .with_context(|| format!("consulte {}", log.display()))?;
+            // dumpcap announces the output after activation. Some versions flush
+            // the pcapng section header before printing the filename.
+            if output.metadata()?.len() >= 28
+                || fs::read_to_string(&log)?
+                    .lines()
+                    .any(|line| line.starts_with("File:"))
+            {
+                return Ok(capture);
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(15),
+                "dumpcap não iniciou; consulte {}",
+                log.display()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    pub fn check(&mut self) -> Result<()> {
+        if let Some(status) = self.0.try_wait()? {
+            bail!("captura encerrada antes do fim dos testes ({status})");
+        }
+        Ok(())
+    }
+
+    pub fn during(mut self, workload: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let result = workload(&mut self);
+        let finish = self.finish();
+        result.and(finish)
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        self.check()?;
+        // SAFETY: the child has not been reaped, so its PID cannot be reused.
+        if unsafe { libc::kill(self.0.id() as i32, libc::SIGINT) } == -1 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.0.try_wait()? {
+                ensure!(status.success(), "falha ao finalizar captura ({status})");
+                return Ok(());
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(10),
+                "dumpcap não finalizou a captura"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
 }
 
 #[cfg(test)]

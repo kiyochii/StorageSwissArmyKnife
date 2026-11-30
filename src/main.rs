@@ -38,6 +38,12 @@ fn main() -> ExitCode {
 fn execute(cli: &Cli) -> Result<Report> {
     dswk::install_signal_handler()?;
     Ok(match &cli.command {
+        Command::Batch {
+            device,
+            filesystem,
+            output,
+            level,
+        } => Report::Batch(dswk::batch::run(device, filesystem, output, level)?),
         Command::ScsiScan { device } => Report::ScsiScan(dswk::scsi::scan(device)?),
         Command::ScsiCapture {
             device,
