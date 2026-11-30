@@ -108,6 +108,7 @@ pub fn run(
                 cycles,
                 true,
                 Some(&mut |path| {
+                    // Report file-test errors after unmounting and saving mount timings.
                     io_result = exercise_io(path, size, &directory, capture, &mut stages);
                     Ok(())
                 }),

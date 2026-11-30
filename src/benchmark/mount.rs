@@ -38,8 +38,9 @@ pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Res
 
 type Workload<'a> = &'a mut dyn FnMut(&Path) -> Result<()>;
 
-/// Run the read-only measurements, then optionally use the same pinned partition
-/// for a separate writable mount in this private namespace.
+/// Measure `iterations` read-only mount and unmount cycles in a private namespace.
+/// When supplied, call the workload once with the temporary mount path during
+/// an extra writable cycle. The returned timing samples cover the read-only cycles.
 pub(crate) fn with_cycles(
     device: &Path,
     filesystem: &str,

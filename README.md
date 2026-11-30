@@ -27,6 +27,8 @@ Both commands only read information. To save JSON output, run `./target/release/
 
 ## Documentation
 
+- Look up command arguments, defaults, reports, and exit statuses. [CLI reference](docs/cli.md)
 - Run individual tests and interpret throughput, per-file charts, integrity results, and mount timings. [Benchmarks](docs/benchmarks.md)
 - Run the full USB test suite, choose a profile, find its reports, and capture SCSI queries. [Batch and USB diagnostics](docs/batch.md)
 - Resolve direct I/O, permissions, mount, and capture errors. [Troubleshooting](docs/troubleshooting.md)
+- Follow a batch run through the Rust code and find the checks used by CI. [Architecture and development](docs/architecture.md)
