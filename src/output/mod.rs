@@ -6,6 +6,7 @@ use std::fs::{self, DirBuilder, File};
 use std::io::{BufWriter, ErrorKind, IsTerminal, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -86,5 +87,31 @@ pub fn progress(total: u64, label: &str, quiet: bool) -> ProgressBar {
         .expect("valid progress template"),
     );
     bar.set_message(label.to_owned());
+    bar.enable_steady_tick(Duration::from_millis(120));
     bar
+}
+
+pub fn activity(label: &str, quiet: bool) -> ProgressBar {
+    if quiet || !std::io::stderr().is_terminal() {
+        return ProgressBar::hidden();
+    }
+    let bar = ProgressBar::new_spinner();
+    bar.set_style(
+        ProgressStyle::with_template("{spinner:.cyan} {msg} {elapsed_precise}")
+            .expect("valid activity template")
+            .tick_strings(&[
+                "[=    ]", "[ =   ]", "[  =  ]", "[   = ]", "[    =]", "[   = ]", "[  =  ]",
+                "[ =   ]",
+            ]),
+    );
+    bar.set_message(label.to_owned());
+    bar.enable_steady_tick(Duration::from_millis(120));
+    bar
+}
+
+pub fn while_working<T>(label: &str, quiet: bool, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let bar = activity(label, quiet);
+    let result = work();
+    bar.finish_and_clear();
+    result
 }

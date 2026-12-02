@@ -51,13 +51,18 @@ fn execute(cli: &Cli) -> Result<(Report, Option<PathBuf>)> {
             filesystem,
             reports,
             level,
-        } => Report::Batch(dswk::batch::run(
+        } => Report::Batch(dswk::batch::run_with_progress(
             device,
             filesystem,
             reports.output.as_deref(),
             level,
+            cli.json,
         )?),
-        Command::ScsiScan { device } => Report::ScsiScan(dswk::scsi::scan(device)?),
+        Command::ScsiScan { device } => Report::ScsiScan(output::while_working(
+            "Querying SCSI inventory",
+            cli.json,
+            || dswk::scsi::scan(device),
+        )?),
         Command::ScsiCapture {
             device,
             output,
@@ -67,11 +72,21 @@ fn execute(cli: &Cli) -> Result<(Report, Option<PathBuf>)> {
                 Some(path) => path.clone(),
                 None => output::create_test_directory(None, "dswk-test-")?.join("scsi.pcapng"),
             };
-            dswk::scsi::capture(device, &path, *seconds)?;
+            output::while_working("Capturing USB traffic", cli.json, || {
+                dswk::scsi::capture(device, &path, *seconds)
+            })?;
             Report::ScsiCapture(path)
         }
-        Command::List => Report::List(dswk::metadata::reader::list()?),
-        Command::Info { device } => Report::Info(Box::new(dswk::metadata::reader::info(device)?)),
+        Command::List => Report::List(output::while_working(
+            "Listing block devices",
+            cli.json,
+            dswk::metadata::reader::list,
+        )?),
+        Command::Info { device } => Report::Info(Box::new(output::while_working(
+            "Reading device information",
+            cli.json,
+            || dswk::metadata::reader::info(device),
+        )?)),
         Command::BenchIo {
             directory,
             size,
@@ -121,7 +136,9 @@ fn execute(cli: &Cli) -> Result<(Report, Option<PathBuf>)> {
         | Command::BenchSmallFiles { reports, .. }
         | Command::Integrity { reports, .. }
         | Command::BenchMount { reports, .. } => {
-            Some(output::save_test(&report, reports.output.as_deref())?)
+            Some(output::while_working("Saving reports", cli.json, || {
+                output::save_test(&report, reports.output.as_deref())
+            })?)
         }
         _ => None,
     };

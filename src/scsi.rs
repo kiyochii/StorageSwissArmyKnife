@@ -244,13 +244,7 @@ impl Capture {
         Ok(())
     }
 
-    pub fn during(mut self, workload: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let result = workload(&mut self);
-        let finish = self.finish();
-        result.and(finish)
-    }
-
-    fn finish(&mut self) -> Result<()> {
+    pub(crate) fn finish(&mut self) -> Result<()> {
         self.check()?;
         // SAFETY: the child has not been reaped, so its PID cannot be reused.
         if unsafe { libc::kill(self.0.id() as i32, libc::SIGINT) } == -1 {

@@ -161,6 +161,7 @@ pub(super) fn with_target<T>(
     device: &Path,
     filesystem: &str,
     size: u64,
+    bar: &indicatif::ProgressBar,
     run: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     let disk = fs::canonicalize(device)?;
@@ -231,6 +232,7 @@ pub(super) fn with_target<T>(
                 .any(|p| p["node"] == path)
         })
         .context("no free primary partition slot")?;
+    let answer = bar.suspend(|| -> Result<String> {
     eprint!(
         "Batch target must be a partition. Create, format ({filesystem}), and later remove a temporary {} MiB partition on {}? Are you sure (yes/no)? ",
         bytes / MIB,
@@ -239,6 +241,8 @@ pub(super) fn with_target<T>(
     io::stderr().flush()?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
+    Ok(answer)
+    })?;
     ensure!(
         answer.trim() == "yes",
         "temporary partition creation cancelled"
@@ -261,10 +265,10 @@ pub(super) fn with_target<T>(
             .trim()
             .to_owned()
     };
-    eprintln!(
+    bar.suspend(|| eprintln!(
         "Temporary partition {} has PARTUUID {uuid}, start sector {first}, length {sectors} sectors",
         node.display()
-    );
+    ));
     if mbr {
         create_mbr(&disk, number, first, sectors)
     } else {
