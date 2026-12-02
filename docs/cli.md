@@ -16,7 +16,7 @@ The global `--json` flag emits a JSON report on stdout and disables progress bar
 | `dswk bench-mount <partition> --filesystem <type>` | Unmounted block partition | Time read-only mount and unmount calls. |
 | `dswk scsi-scan <device>` | USB block device or USB-backed SCSI generic device | Inspect VPD pages and reported SCSI opcodes. |
 | `dswk scsi-capture <device>` | USB block device or USB-backed SCSI generic device | Capture the device's USB traffic in PCAPNG format. |
-| `dswk batch <partition> --filesystem <type> --low` | Unmounted USB block partition | Capture USB traffic while running device queries and storage tests. |
+| `dswk batch <device> --filesystem <type> --low` | Unmounted USB partition or idle USB disk with GPT or MBR | Capture USB traffic while running device queries and storage tests. |
 
 `list`, `info`, and `scsi-scan` use the global `--json` flag for machine-readable output. To save stdout to a file, run `dswk info /dev/sdb1 --json > partition.json` or apply the same redirection to another command.
 

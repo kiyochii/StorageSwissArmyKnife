@@ -11,6 +11,18 @@ Use `batch` to collect USB traffic, query the SCSI inventory, and run mount, per
 
 The read-only cycles use a private mount namespace. The suite then mounts the partition read-write to run the file tests using temporary files. The filesystem must support direct I/O. Reserve at least the selected profile's data size plus 16 MiB of free space on the partition.
 
+## Use a temporary partition
+
+Pass the whole USB disk to request a temporary partition, for example:
+
+```sh
+sudo ./target/release/dswk batch /dev/sdX --filesystem ext4 --low
+```
+
+This requires an idle disk with all partitions unmounted, an existing GPT or DOS/MBR table, and the tools `sfdisk` and `mkfs.<filesystem>`. GPT also uses `sgdisk`. MBR requires a free primary slot and a table without extended or protective partitions. The batch checks for a contiguous unallocated extent before prompting. It reserves 64 MiB for low, 128 MiB for medium, and 512 MiB for high, with a 512 MiB minimum for XFS and Btrfs. Space inside existing filesystems does not count. Only an explicit `yes` authorizes creation and formatting.
+
+The batch prints the temporary PARTUUID and attempts to remove that partition after success or failure. If the process is killed, power is lost, or cleanup fails, inspect the partition table and match the printed PARTUUID, start sector, and length before removing any leftover partition.
+
 ## Choose a profile
 
 Pass exactly one profile flag. Replace `/dev/sdX1` and `ext4` with the partition and filesystem you identified.

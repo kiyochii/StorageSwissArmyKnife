@@ -38,9 +38,8 @@ pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Res
 
 type Workload<'a> = &'a mut dyn FnMut(&Path) -> Result<()>;
 
-/// Measure `iterations` read-only mount and unmount cycles in a private namespace.
-/// When supplied, call the workload once with the temporary mount path during
-/// an extra writable cycle. The returned timing samples cover the read-only cycles.
+/// Run the read-only measurements, then optionally use the same pinned partition
+/// for a separate writable mount in this private namespace.
 pub(crate) fn with_cycles(
     device: &Path,
     filesystem: &str,
@@ -165,7 +164,7 @@ pub(crate) fn with_cycles(
     })
 }
 
-fn safe_options(filesystem: &str) -> Result<&'static str> {
+pub(crate) fn safe_options(filesystem: &str) -> Result<&'static str> {
     match filesystem {
         "ext4" => Ok("noload"),
         "xfs" => Ok("norecovery"),
@@ -177,7 +176,7 @@ fn safe_options(filesystem: &str) -> Result<&'static str> {
     }
 }
 
-fn require_mount_capability() -> Result<()> {
+pub(crate) fn require_mount_capability() -> Result<()> {
     // Root in a container may still lack CAP_SYS_ADMIN; inspect effective
     // capabilities rather than assuming UID 0 grants mount permissions.
     let status = fs::read_to_string("/proc/self/status")?;
@@ -193,7 +192,7 @@ fn require_mount_capability() -> Result<()> {
     Ok(())
 }
 
-fn ensure_unused(devnum: u64, sysfs: &Path) -> Result<()> {
+pub(crate) fn ensure_unused(devnum: u64, sysfs: &Path) -> Result<()> {
     let (major, minor) = (libc::major(devnum), libc::minor(devnum));
     ensure!(
         !read_mounts()?

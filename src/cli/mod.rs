@@ -22,7 +22,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Run the full test suite on an unmounted USB partition.
+    /// Run the suite on a USB partition, or create a temporary one on an idle USB disk with GPT or MBR.
     Batch {
         device: PathBuf,
         #[arg(long)]

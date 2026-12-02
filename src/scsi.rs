@@ -22,7 +22,7 @@ pub struct Query {
     diagnostic: String,
 }
 
-fn usb_address(device: &Path) -> Result<(u16, u8)> {
+pub(crate) fn usb_address(device: &Path) -> Result<(u16, u8)> {
     let meta = device.metadata()?;
     let kind = if meta.file_type().is_block_device() {
         "block"

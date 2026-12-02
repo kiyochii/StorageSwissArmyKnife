@@ -1,3 +1,5 @@
+mod temporary;
+
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -89,7 +91,7 @@ pub fn run(
     let mut mounts = Vec::new();
     let mut vpd_error = None;
     let start = Instant::now();
-    let result = (|| -> Result<()> {
+    let result = temporary::with_target(device, filesystem, size, |device| {
         let capture = scsi::Capture::start(device, &directory)?;
         let start = Instant::now();
         let result = capture.during(|capture| {
@@ -128,7 +130,7 @@ pub fn run(
         });
         stages.push(sample("Capture window", start.elapsed().as_secs_f64()));
         result
-    })();
+    });
     stages.push(sample("Full batch run", start.elapsed().as_secs_f64()));
     let error = result.err().map(|error| format!("{error:#}"));
     let report = serde_json::json!({
