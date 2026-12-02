@@ -1,3 +1,8 @@
+//! SCSI inquiry and USB traffic capture for USB storage devices.
+//!
+//! Inquiries use `sg_vpd`/`sg_opcodes` (sg3-utils); captures use `dumpcap`
+//! (Wireshark) on the kernel's `usbmon` interface, filtered to the device.
+
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -7,6 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
+/// Raw replies to every SCSI query made by `scan`.
 #[derive(Debug, Serialize)]
 pub struct Inventory {
     device: PathBuf,
@@ -15,6 +21,8 @@ pub struct Inventory {
     reported_opcodes: Query,
 }
 
+/// One external tool invocation: exit code, stdout (hex for raw replies) and
+/// stderr.
 #[derive(Debug, Serialize)]
 pub struct Query {
     exit_code: Option<i32>,
@@ -22,6 +30,8 @@ pub struct Query {
     diagnostic: String,
 }
 
+/// USB `(bus, device address)` of a block or SCSI generic device, found by
+/// walking up sysfs to the USB device.
 pub(crate) fn usb_address(device: &Path) -> Result<(u16, u8)> {
     let meta = device.metadata()?;
     let kind = if meta.file_type().is_block_device() {
@@ -70,6 +80,7 @@ fn query(tool: &str, args: &[&str], device: &Path) -> Result<(Query, Vec<u8>)> {
     ))
 }
 
+/// Page codes listed in a VPD page 0x00 (Supported VPD Pages) reply.
 fn advertised(data: &[u8]) -> Result<&[u8]> {
     ensure!(data.len() >= 4 && data[1] == 0, "invalid VPD 0x00 header");
     let len = u16::from_be_bytes([data[2], data[3]]) as usize;
@@ -102,10 +113,14 @@ fn validate_page(id: u8, reply: &Query, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Query the VPD directory, every page it lists, and the supported opcodes.
 pub fn scan(device: &Path) -> Result<Inventory> {
     Ok(scan_validated(device)?.0)
 }
 
+/// Like [`scan`], also returning whether the replies are well-formed.
+/// Failing to run a tool stops the scan; error exits and malformed replies
+/// are only recorded in the returned validation result.
 pub(crate) fn scan_validated(device: &Path) -> Result<(Inventory, Result<()>)> {
     usb_address(device)?;
     let (mut vpd_directory, data) = query("sg_vpd", &["--page=0", "--raw"], device)?;
@@ -141,6 +156,7 @@ pub(crate) fn scan_validated(device: &Path) -> Result<(Inventory, Result<()>)> {
     ))
 }
 
+/// Make sure `/dev/usbmonN` exists, loading the module if needed.
 fn ensure_usbmon(bus: u16) -> Result<()> {
     let node = PathBuf::from(format!("/dev/usbmon{bus}"));
     if node.try_exists()? {
@@ -189,6 +205,7 @@ fn capture_command(device: &Path, output: &Path, snaplen: &str) -> Result<Comman
     Ok(command)
 }
 
+/// Capture the device's USB traffic into `output` for `seconds` seconds.
 pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
     let status = capture_command(device, output, "0")?
         .args(["-a", &format!("duration:{seconds}")])
@@ -201,6 +218,8 @@ pub fn capture(device: &Path, output: &Path, seconds: u32) -> Result<()> {
     Ok(())
 }
 
+/// A background capture running for the duration of a batch. Dropping it
+/// kills `dumpcap`; call [`Capture::finish`] to stop it cleanly.
 pub(crate) struct Capture(Child);
 
 impl Capture {
@@ -237,6 +256,7 @@ impl Capture {
         }
     }
 
+    /// Fail if `dumpcap` has exited, which would leave a gap in the capture.
     pub fn check(&mut self) -> Result<()> {
         if let Some(status) = self.0.try_wait()? {
             bail!("capture ended before the tests finished ({status})");

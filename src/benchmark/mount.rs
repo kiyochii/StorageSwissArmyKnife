@@ -1,3 +1,9 @@
+//! `dswk bench-mount`: time the `mount(2)` and `umount2(2)` system calls.
+//!
+//! Mounts are read-only with journal replay disabled, so measuring never
+//! modifies the filesystem. Everything happens in a private mount namespace,
+//! invisible to the rest of the system.
+
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io;
@@ -13,8 +19,9 @@ use serde::Serialize;
 use tempfile::TempDir;
 
 use crate::metadata::reader::{read_mounts, unescape};
-use crate::output::progress;
+use crate::ui::ProgressDisplay;
 
+/// Durations of one mount/unmount cycle, in nanoseconds.
 #[derive(Debug, Serialize)]
 pub struct MountSample {
     pub mount_ns: u64,
@@ -33,9 +40,10 @@ pub struct MountReport {
 }
 
 pub fn run(device: &Path, filesystem: &str, iterations: u32, quiet: bool) -> Result<MountReport> {
-    with_cycles(device, filesystem, iterations, quiet, None)
+    with_cycles(device, filesystem, iterations, quiet.into(), None)
 }
 
+/// Work to run on a read-write mount after the measured cycles (used by batch).
 type Workload<'a> = &'a mut dyn FnMut(&Path) -> Result<()>;
 
 /// Run the read-only measurements, then optionally use the same pinned partition
@@ -44,7 +52,7 @@ pub(crate) fn with_cycles(
     device: &Path,
     filesystem: &str,
     iterations: u32,
-    quiet: bool,
+    display: ProgressDisplay<'_>,
     mut workload: Option<Workload<'_>>,
 ) -> Result<MountReport> {
     ensure!(
@@ -86,11 +94,14 @@ pub(crate) fn with_cycles(
         target,
         mounted: false,
     };
-    let bar = progress(iterations as u64, "Mounting and unmounting", quiet);
+    let bar = display.bar(iterations as u64, "Mounting and unmounting");
     let mut samples = Vec::with_capacity(iterations as usize);
     let mounts = iterations + u32::from(workload.is_some());
     for index in 0..mounts {
         let writable = index == iterations;
+        if writable {
+            bar.finish_and_clear();
+        }
         let flags = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
         crate::check_cancelled()?;
         ensure_unused(devnum, &sysfs)?;
@@ -164,6 +175,8 @@ pub(crate) fn with_cycles(
     })
 }
 
+/// Mount options that prevent a read-only mount from writing to the device.
+/// Filesystems without such an option are rejected.
 pub(crate) fn safe_options(filesystem: &str) -> Result<&'static str> {
     match filesystem {
         "ext4" => Ok("noload"),
@@ -192,6 +205,7 @@ pub(crate) fn require_mount_capability() -> Result<()> {
     Ok(())
 }
 
+/// Fail if the device is mounted, used as swap, or held by another driver.
 pub(crate) fn ensure_unused(devnum: u64, sysfs: &Path) -> Result<()> {
     let (major, minor) = (libc::major(devnum), libc::minor(devnum));
     ensure!(
@@ -223,6 +237,8 @@ pub(crate) fn ensure_unused(devnum: u64, sysfs: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Move this process into its own mount namespace, so our temporary mounts
+/// never appear in, or propagate to, the host's mount table.
 fn isolate_mount_namespace() -> Result<()> {
     // SAFETY: unshare takes flags only and detaches mount state for this process.
     if unsafe { libc::unshare(libc::CLONE_NEWNS) } == -1 {
@@ -246,6 +262,8 @@ fn isolate_mount_namespace() -> Result<()> {
     Ok(())
 }
 
+/// Unmounts on early return (error or cancellation) and removes the temporary
+/// mount point, unless it is still mounted.
 struct MountGuard {
     directory: Option<TempDir>,
     target: CString,

@@ -1,3 +1,9 @@
+//! Low-level helpers shared by the I/O engines: aligned buffers, scratch
+//! files, positional reads/writes, and deterministic test data.
+//!
+//! `O_DIRECT` requires buffers, offsets and lengths aligned to the device's
+//! block size, which is why sizes are validated against an alignment here.
+
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::mem::MaybeUninit;
@@ -10,16 +16,19 @@ use anyhow::{Context, Result, bail, ensure};
 
 pub const MIB: u64 = 1024 * 1024;
 pub const MAX_BLOCK_SIZE: u64 = 8 * MIB;
+/// Space always left free, so a test never fills the filesystem completely.
 const FREE_SPACE_RESERVE: u64 = 16 * MIB;
 
 pub type Buffer = AVec<u8, RuntimeAlign>;
 
+/// A zeroed buffer of `size` bytes starting at an `alignment`-byte boundary.
 pub fn buffer(size: usize, alignment: usize) -> Buffer {
     let mut result = Buffer::with_capacity(alignment, size);
     result.resize(size, 0);
     result
 }
 
+/// An unnamed file opened with `O_DIRECT`, released when dropped.
 pub struct ScratchFile {
     pub file: File,
     pub directory: PathBuf,
@@ -62,6 +71,7 @@ impl ScratchFile {
     }
 }
 
+/// Canonicalize `directory` and check that it is a directory.
 pub(crate) fn test_directory(directory: &Path) -> Result<PathBuf> {
     let directory = fs::canonicalize(directory)
         .with_context(|| format!("invalid directory ({})", directory.display()))?;
@@ -72,6 +82,7 @@ pub(crate) fn test_directory(directory: &Path) -> Result<PathBuf> {
     Ok(directory)
 }
 
+/// Fail on RAM-backed filesystems or when `size` would not fit.
 pub(crate) fn check_test_space(file: &File, size: u64) -> Result<()> {
     reject_memory_filesystem(file)?;
     let available = available_bytes(file)?;
@@ -111,6 +122,7 @@ fn anonymous_file(directory: &Path) -> Result<File> {
     }
 }
 
+/// Check that blocks are 4 KiB–8 MiB, aligned, and divide `size` evenly.
 pub fn validate_sizes(size: u64, block: u64, alignment: u64) -> Result<()> {
     ensure!(size > 0 && size <= i64::MAX as u64, "invalid total size");
     ensure!(
@@ -128,6 +140,8 @@ pub fn validate_sizes(size: u64, block: u64, alignment: u64) -> Result<()> {
     Ok(())
 }
 
+/// Alignment for direct I/O on a device: its physical block size, at least
+/// 4 KiB. Partitions inherit the value of their parent disk.
 pub(crate) fn device_alignment(device: u64) -> usize {
     let major = libc::major(device);
     let minor = libc::minor(device);
@@ -157,6 +171,7 @@ fn reject_memory_filesystem(file: &File) -> Result<()> {
     }
     // SAFETY: successful fstatfs initialized the structure.
     let kind = unsafe { info.assume_init() }.f_type;
+    // tmpfs, ramfs, procfs and sysfs: not backed by a disk.
     ensure!(
         !matches!(kind, 0x0102_1994 | 0x8584_58f6 | 0x9fa0 | 0x6265_6572),
         "choose a directory on disk to measure storage performance"
@@ -176,10 +191,12 @@ pub fn available_bytes(file: &File) -> Result<u64> {
     Ok(u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
+/// Write all of `data` at `offset`, failing on a short write.
 pub fn write_block(file: &File, data: &[u8], offset: u64) -> Result<()> {
     transfer(data.len(), || file.write_at(data, offset), "write", offset)
 }
 
+/// Fill `data` from `offset`, failing on a short read (e.g. past the end).
 pub fn read_block(file: &File, data: &mut [u8], offset: u64) -> Result<()> {
     transfer(data.len(), || file.read_at(data, offset), "read", offset)
 }
@@ -218,6 +235,7 @@ fn mix(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// Deterministic pseudo-random block picker for the random I/O pattern.
 pub struct Random(u64);
 
 impl Random {
@@ -225,6 +243,7 @@ impl Random {
         Self(seed)
     }
 
+    /// Uniform value in `0..count`. Rejection sampling avoids modulo bias.
     pub fn index(&mut self, count: u64) -> u64 {
         let threshold = count.wrapping_neg() % count;
         loop {

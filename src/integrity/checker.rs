@@ -1,3 +1,9 @@
+//! `dswk integrity`: write a known pattern, read it back, compare.
+//!
+//! The pattern depends on the absolute offset (see `storage::fill_pattern`),
+//! so a fake-capacity device that wraps writes around to the start fails
+//! instead of passing with repeated data.
+
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -5,8 +11,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use crate::output::progress;
 use crate::storage::{MIB, ScratchFile, buffer, fill_pattern, read_block, write_block};
+use crate::ui::ProgressDisplay;
 
 #[derive(Debug, Serialize)]
 pub struct IntegrityReport {
@@ -15,30 +21,40 @@ pub struct IntegrityReport {
     pub seed: u64,
     pub direct_io: bool,
     pub verified: bool,
+    /// Count of 1 MiB blocks with at least one wrong byte.
     pub mismatched_blocks: u64,
+    /// Byte offset of the first wrong byte, if any.
     pub first_mismatch_offset: Option<u64>,
     pub elapsed_seconds: f64,
 }
 
-pub fn run(directory: &Path, size: u64, seed: u64, quiet: bool) -> Result<IntegrityReport> {
+pub fn run<'a>(
+    directory: &Path,
+    size: u64,
+    seed: u64,
+    display: impl Into<ProgressDisplay<'a>>,
+) -> Result<IntegrityReport> {
+    let display = display.into();
     let scratch = ScratchFile::create(directory, size, MIB)?;
     let start = Instant::now();
     let mut data = buffer(MIB as usize, scratch.alignment);
-    let bar = progress(size, "Writing test pattern", quiet);
+    let bar = display.bar(size, "Writing test pattern");
     for offset in (0..size).step_by(MIB as usize) {
         crate::check_cancelled()?;
         fill_pattern(&mut data, seed, offset);
         write_block(&scratch.file, &data, offset)?;
         bar.inc(MIB);
     }
+    bar.set_message("Syncing test pattern");
     scratch
         .file
         .sync_data()
         .context("failed to sync data before verification")?;
     bar.finish_and_clear();
+    // Free the write buffer before verify allocates its two.
     drop(data);
     let (mismatched_blocks, first_mismatch_offset) =
-        verify(&scratch.file, size, seed, scratch.alignment, quiet)?;
+        verify(&scratch.file, size, seed, scratch.alignment, display)?;
     Ok(IntegrityReport {
         directory: scratch.directory,
         size_bytes: size,
@@ -51,18 +67,20 @@ pub fn run(directory: &Path, size: u64, seed: u64, quiet: bool) -> Result<Integr
     })
 }
 
+/// Read `size` bytes back and compare them with the expected pattern.
+/// Returns the number of mismatched blocks and the first bad byte offset.
 fn verify(
     file: &File,
     size: u64,
     seed: u64,
     alignment: usize,
-    quiet: bool,
+    display: ProgressDisplay<'_>,
 ) -> Result<(u64, Option<u64>)> {
     let mut actual = buffer(MIB as usize, alignment);
     let mut expected = buffer(MIB as usize, alignment);
     let mut mismatches = 0;
     let mut first = None;
-    let bar = progress(size, "Verifying", quiet);
+    let bar = display.bar(size, "Verifying");
     for offset in (0..size).step_by(MIB as usize) {
         crate::check_cancelled()?;
         read_block(file, &mut actual, offset)?;
@@ -90,10 +108,13 @@ mod tests {
             fill_pattern(&mut data, 42, offset);
             write_block(&file, &data, offset).unwrap();
         }
-        assert_eq!(verify(&file, 2 * MIB, 42, 4096, true).unwrap(), (0, None));
+        assert_eq!(
+            verify(&file, 2 * MIB, 42, 4096, true.into()).unwrap(),
+            (0, None)
+        );
         // Simulate an aliased controller returning the second block at offset 0.
         write_block(&file, &data, 0).unwrap();
-        let (count, first) = verify(&file, 2 * MIB, 42, 4096, true).unwrap();
+        let (count, first) = verify(&file, 2 * MIB, 42, 4096, true.into()).unwrap();
         assert_eq!(count, 1);
         assert!(first.unwrap() < MIB);
         fill_pattern(&mut data, 42, 0);
@@ -101,10 +122,10 @@ mod tests {
         let original = data[1234];
         file.write_at(&[original ^ 0xff], 1234).unwrap();
         assert_eq!(
-            verify(&file, 2 * MIB, 42, 4096, true).unwrap(),
+            verify(&file, 2 * MIB, 42, 4096, true.into()).unwrap(),
             (1, Some(1234))
         );
         file.set_len(MIB).unwrap();
-        assert!(verify(&file, 2 * MIB, 42, 4096, true).is_err());
+        assert!(verify(&file, 2 * MIB, 42, 4096, true.into()).is_err());
     }
 }

@@ -39,7 +39,7 @@ sudo ./target/release/dswk batch /dev/sdX1 --filesystem ext4 --low
 
 ## Follow the run
 
-In an interactive terminal, the bar shows the current operation and advances after each stage. Completed stages stay on screen with ✓ for success or ✗ for failure. If the batch stops early, it reports how many stages were skipped. Use `--json` to suppress progress output.
+In an interactive terminal, the batch shows the current operation and a count of finished stages. During file tests and mount cycles, a second line shows the percentage of the current operation, advancing with the bytes processed, files written, or cycles completed. Completed stages stay on screen with ✓ for success or ✗ for failure. If the batch stops early, it reports how many stages were skipped. Use `--json` to suppress progress output.
 
 1. The batch starts `dumpcap`, saves the block device inventory and target metadata, then queries the USB device's SCSI VPD pages and supported opcodes.
 2. It times the selected number of read-only mount and unmount cycles.

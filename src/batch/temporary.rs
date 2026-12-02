@@ -1,3 +1,21 @@
+//! Temporary test partition for `dswk batch` on a whole disk.
+//!
+//! The batch needs a partition it may format. When given a whole USB disk, it
+//! adds one in unallocated space, runs the batch on it, and deletes it again,
+//! leaving the rest of the partition table exactly as it was.
+//!
+//! Partition tables are edited with the util-linux/gdisk tools (`sfdisk` for
+//! MBR, `sgdisk` for GPT) rather than by hand. Because this writes to a real
+//! disk, every step is guarded:
+//!
+//! - the disk and all its partitions must be idle (not mounted, swap, or held
+//!   by RAID/LVM/device-mapper), and an advisory lock is held on the disk;
+//! - the user must type `yes`, and the table is re-read afterwards to make
+//!   sure nothing changed while waiting;
+//! - before formatting and before deleting, the new entry is re-verified
+//!   against both the table and the kernel's view in sysfs, so a disk swapped
+//!   or repartitioned mid-run is never touched.
+
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -9,10 +27,14 @@ use serde_json::Value;
 
 use crate::{benchmark::mount, storage::MIB};
 
+/// Run `tool args... device` and return its trimmed stdout.
 fn command(tool: &str, args: &[&str], device: &Path) -> Result<String> {
     command_with_tail(tool, args, device, &[])
 }
 
+/// Like [`command`], with extra arguments after the device path.
+///
+/// `LC_ALL=C` keeps the output parseable regardless of the user's locale.
 fn command_with_tail(tool: &str, args: &[&str], device: &Path, tail: &[&str]) -> Result<String> {
     let output = Command::new(tool)
         .env("LC_ALL", "C")
@@ -31,6 +53,10 @@ fn command_with_tail(tool: &str, args: &[&str], device: &Path, tail: &[&str]) ->
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
+/// The disk's partition table, as reported by `sfdisk --json`.
+///
+/// The returned JSON is also used as a snapshot: comparing two snapshots
+/// detects any change to the layout or disk identifier.
 fn table(disk: &Path) -> Result<Value> {
     let json: Value = serde_json::from_str(&command("sfdisk", &["--json"], disk)?)?;
     let table = &json["partitiontable"];
@@ -42,6 +68,7 @@ fn table(disk: &Path) -> Result<Value> {
     Ok(table.clone())
 }
 
+/// The sysfs directory of the block device with device number `id`.
 fn sys_path(id: u64) -> Result<PathBuf> {
     Ok(fs::canonicalize(format!(
         "/sys/dev/block/{}:{}",
@@ -50,6 +77,8 @@ fn sys_path(id: u64) -> Result<PathBuf> {
     ))?)
 }
 
+/// Last sector of a `sectors`-long range starting at `first`, if that range
+/// fits within the free extent `first..=last`. Sector 0 is never usable.
 fn extent(first: u64, last: u64, sectors: u64) -> Result<u64> {
     first
         .checked_add(sectors - 1)
@@ -57,7 +86,10 @@ fn extent(first: u64, last: u64, sectors: u64) -> Result<u64> {
         .context("insufficient contiguous unallocated space for the temporary partition")
 }
 
+/// First sector of a free MBR extent large enough for `sectors`.
 fn mbr_space(disk: &Path, layout: &Value, sectors: u64) -> Result<u64> {
+    // Extended (0x05, 0x0f, 0x85) and protective GPT (0xee) entries would make
+    // "free space" ambiguous, so only plain primary tables are supported.
     for entry in layout["partitions"].as_array().into_iter().flatten() {
         let kind = u8::from_str_radix(
             entry["type"]
@@ -75,6 +107,7 @@ fn mbr_space(disk: &Path, layout: &Value, sectors: u64) -> Result<u64> {
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let start = fields.next()?.parse::<u64>().ok()?;
+            // MBR stores 32-bit sector numbers; space beyond that is unusable.
             let end = fields.next()?.parse::<u64>().ok()?.min(u32::MAX.into());
             extent(start, end, sectors).ok().map(|_| start)
         })
@@ -82,6 +115,8 @@ fn mbr_space(disk: &Path, layout: &Value, sectors: u64) -> Result<u64> {
         .context("insufficient contiguous unallocated MBR space for the temporary partition")
 }
 
+/// Add primary partition `number` (type 0x83, Linux) with `sfdisk -N`, which
+/// edits only that entry. Wiping is disabled so no existing signature is lost.
 fn create_mbr(disk: &Path, number: u32, start: u64, sectors: u64) -> Result<()> {
     let mut child = Command::new("sfdisk")
         .args([
@@ -102,6 +137,8 @@ fn create_mbr(disk: &Path, number: u32, start: u64, sectors: u64) -> Result<()> 
         child.stdin.take().context("opening sfdisk stdin")?,
         "start={start},size={sectors},type=83"
     );
+    // Wait for sfdisk before checking the write: its exit status explains a
+    // failure better than the broken pipe the write would report.
     let output = child.wait_with_output()?;
     ensure!(
         output.status.success(),
@@ -112,6 +149,7 @@ fn create_mbr(disk: &Path, number: u32, start: u64, sectors: u64) -> Result<()> 
     Ok(())
 }
 
+/// Check that the table is `original` plus exactly the temporary entry.
 fn verify_mbr(disk: &Path, original: &Value, node: &Path, first: u64, sectors: u64) -> Result<()> {
     let mut current = table(disk)?;
     let entries = current["partitions"]
@@ -126,6 +164,7 @@ fn verify_mbr(disk: &Path, original: &Value, node: &Path, first: u64, sectors: u
         part["start"] == first && part["size"] == sectors && part["type"] == "83",
         "temporary MBR entry changed"
     );
+    // sfdisk omits the key entirely for an empty table.
     if entries.is_empty() && original.get("partitions").is_none() {
         current.as_object_mut().unwrap().remove("partitions");
     }
@@ -133,6 +172,7 @@ fn verify_mbr(disk: &Path, original: &Value, node: &Path, first: u64, sectors: u
     Ok(())
 }
 
+/// Device node of the GPT partition with PARTUUID `uuid`.
 fn uuid_node(disk: &Path, uuid: &str) -> Result<PathBuf> {
     let layout = table(disk)?;
     let part = layout["partitions"]
@@ -150,6 +190,7 @@ fn uuid_node(disk: &Path, uuid: &str) -> Result<PathBuf> {
     ))
 }
 
+/// Fail if `node` is in use; return its sysfs directory.
 fn check_idle(node: &Path) -> Result<PathBuf> {
     let id = node.metadata()?.rdev();
     let sys = sys_path(id)?;
@@ -157,11 +198,18 @@ fn check_idle(node: &Path) -> Result<PathBuf> {
     Ok(sys)
 }
 
+/// Call `run` with a partition to test.
+///
+/// A partition is passed through unchanged. A whole disk gets a temporary
+/// partition of twice `size` (with a filesystem-specific minimum), formatted
+/// as `filesystem`, which is deleted after `run` returns, whether it succeeded
+/// or not. A cleanup failure is reported with the PARTUUID so the user can
+/// find and remove the entry by hand.
 pub(super) fn with_target<T>(
     device: &Path,
     filesystem: &str,
     size: u64,
-    bar: &indicatif::ProgressBar,
+    checklist: &crate::ui::Checklist,
     run: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     let disk = fs::canonicalize(device)?;
@@ -174,9 +222,12 @@ pub(super) fn with_target<T>(
     if sys.join("partition").exists() {
         return run(device);
     }
+    // Check everything that could fail later before touching the disk.
     crate::scsi::usb_address(&disk)?;
     mount::safe_options(filesystem)?;
     mount::require_mount_capability()?;
+    // Keep the disk open: its device number tells us later whether the path
+    // still names the same disk, and the lock keeps cooperating tools out.
     let handle = File::open(&disk)?;
     handle
         .try_lock()
@@ -201,6 +252,8 @@ pub(super) fn with_target<T>(
         .as_u64()
         .filter(|v| matches!(v, 512 | 1024 | 2048 | 4096))
         .context("unsupported sector size")?;
+    // Room for the test files plus filesystem overhead. XFS and Btrfs have
+    // much larger minimum filesystem sizes than ext4 or FAT.
     let bytes = (size * 2).max(if matches!(filesystem, "xfs" | "btrfs") {
         512 * MIB
     } else {
@@ -216,6 +269,7 @@ pub(super) fn with_target<T>(
         extent(first, last, sectors)?;
         first
     };
+    // Kernel naming: sdb -> sdb1, but nvme0n1/mmcblk0 -> nvme0n1p1/mmcblk0p1.
     let disk_name = disk.to_str().context("invalid disk path")?;
     let separator = if disk_name.ends_with(|c: char| c.is_ascii_digit()) {
         "p"
@@ -232,21 +286,23 @@ pub(super) fn with_target<T>(
                 .any(|p| p["node"] == path)
         })
         .context("no free primary partition slot")?;
-    let answer = bar.suspend(|| -> Result<String> {
-    eprint!(
-        "Batch target must be a partition. Create, format ({filesystem}), and later remove a temporary {} MiB partition on {}? Are you sure (yes/no)? ",
-        bytes / MIB,
-        disk.display()
-    );
-    io::stderr().flush()?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    Ok(answer)
+    // Hide the progress bars while asking, or they would redraw over the prompt.
+    let answer = checklist.suspend(|| -> Result<String> {
+        eprint!(
+            "Batch target must be a partition. Create, format ({filesystem}), and later remove a temporary {} MiB partition on {}? Are you sure (yes/no)? ",
+            bytes / MIB,
+            disk.display()
+        );
+        io::stderr().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        Ok(answer)
     })?;
     ensure!(
         answer.trim() == "yes",
         "temporary partition creation cancelled"
     );
+    // The prompt may have waited a long time; re-check before writing.
     idle_disk()?;
     ensure!(
         layout == table(&disk)?,
@@ -254,6 +310,8 @@ pub(super) fn with_target<T>(
     );
     crate::check_cancelled()?;
     let node = PathBuf::from(format!("{disk_name}{separator}{number}"));
+    // A unique PARTUUID identifies our entry later. MBR has no per-partition
+    // UUID; Linux derives one from the disk signature and the entry number.
     let uuid = if mbr {
         let id = layout["id"]
             .as_str()
@@ -265,10 +323,13 @@ pub(super) fn with_target<T>(
             .trim()
             .to_owned()
     };
-    bar.suspend(|| eprintln!(
-        "Temporary partition {} has PARTUUID {uuid}, start sector {first}, length {sectors} sectors",
-        node.display()
-    ));
+    // Printed before creating it, so the user can clean up by hand if we crash.
+    checklist.suspend(|| {
+        eprintln!(
+            "Temporary partition {} has PARTUUID {uuid}, start sector {first}, length {sectors} sectors",
+            node.display()
+        )
+    });
     if mbr {
         create_mbr(&disk, number, first, sectors)
     } else {
@@ -289,6 +350,9 @@ pub(super) fn with_target<T>(
             disk.display()
         )
     })?;
+    // Re-checked before formatting and again before deleting: the entry must
+    // be ours, idle, and match what the kernel sees (sysfs counts 512-byte
+    // sectors, the table counts logical sectors).
     let verified = || -> Result<PathBuf> {
         ensure!(
             disk.metadata()?.rdev() == handle.metadata()?.rdev(),
@@ -324,6 +388,8 @@ pub(super) fn with_target<T>(
         command(&format!("mkfs.{filesystem}"), &[], &node)?;
         run(&node)
     })();
+    // Always attempt cleanup, but only after re-verifying, so we never delete
+    // an entry that is not the one we created.
     let cleanup = verified().and_then(|_| {
         if mbr {
             command_with_tail(

@@ -7,14 +7,16 @@
 | Area | Responsibility |
 | --- | --- |
 | [src/cli/mod.rs](../src/cli/mod.rs) and [src/main.rs](../src/main.rs) | Define commands and arguments, dispatch to their handlers, save standalone test reports, and set the exit status. |
-| [src/batch.rs](../src/batch.rs) | Select the batch profile, coordinate capture and file tests, and write stage reports and charts. |
+| [src/batch.rs](../src/batch.rs) and [src/batch/temporary.rs](../src/batch/temporary.rs) | Select the batch profile, create a temporary partition on a whole disk, coordinate capture and file tests, and write stage reports and charts. |
 | [src/metadata/reader.rs](../src/metadata/reader.rs) | Enumerate block devices with udev, describe disks and partitions, and associate devices with mounts from `/proc/self/mountinfo`. |
 | [src/scsi.rs](../src/scsi.rs) | Resolve the USB bus and address, query SCSI data with `sg3-utils`, and manage `dumpcap`. |
 | [src/benchmark/mount.rs](../src/benchmark/mount.rs) | Validate the partition, create a private mount namespace, and time the mount and unmount calls. |
 | [src/benchmark/io.rs](../src/benchmark/io.rs) and [src/benchmark/small_files.rs](../src/benchmark/small_files.rs) | Measure block I/O in one temporary file or collect a throughput sample for each small file. |
 | [src/integrity/checker.rs](../src/integrity/checker.rs) | Write a deterministic pattern and compare the readback block by block. |
 | [src/storage.rs](../src/storage.rs) | Check file sizes and free space, allocate aligned buffers, create scratch files, and perform I/O at explicit offsets. |
-| [src/output/](../src/output) | Create report directories, write console and JSON output, and render the small-file SVG chart. |
+| [src/report.rs](../src/report.rs) | Define the `Report` data model returned by every command and decide whether a run passed. |
+| [src/output/](../src/output) | Write files: create report directories ([directory.rs](../src/output/directory.rs)), serialize JSON ([json.rs](../src/output/json.rs)), and render SVG charts. [svg/](../src/output/svg) holds generic bar and line charts; [charts.rs](../src/output/charts.rs) maps benchmark data onto them. |
+| [src/ui/](../src/ui) | Draw on the terminal: progress bars and spinners ([progress.rs](../src/ui/progress.rs)), the batch stage checklist ([checklist.rs](../src/ui/checklist.rs)), and human-readable reports ([console.rs](../src/ui/console.rs)). |
 | [src/lib.rs](../src/lib.rs) | Expose library modules and provide the signal handler and cancellation helpers. |
 
 ## Trace a low-profile batch run

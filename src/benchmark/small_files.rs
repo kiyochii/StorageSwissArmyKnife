@@ -1,3 +1,10 @@
+//! `dswk bench-small-files`: write speed of each file in a long sequence.
+//!
+//! Each file is created, written with `O_DIRECT`, synced and closed on its
+//! own, so every sample includes filesystem metadata work. Plotting the
+//! samples in order shows when a device slows down, e.g. once its write cache
+//! is full.
+
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -6,13 +13,14 @@ use std::time::Instant;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-use crate::output::progress;
 use crate::storage::{
     buffer, check_test_space, device_alignment, fill_pattern, test_directory, validate_sizes,
     write_block,
 };
+use crate::ui::ProgressDisplay;
 
 pub const DEFAULT_FILE_SIZE: u64 = 64 * 1024;
+/// Upper bound on `--files`, to keep reports and charts a manageable size.
 pub const MAX_FILES: u32 = 100_000;
 
 #[derive(Debug, Serialize)]
@@ -27,25 +35,34 @@ pub struct SmallFilesReport {
     pub samples: Vec<FileSample>,
 }
 
+/// Timing of one file.
 #[derive(Debug, Serialize)]
 pub struct FileSample {
+    /// 1-based position in write order.
     pub file_index: u32,
+    /// Time since the first file started, when this one finished.
     pub elapsed_seconds: f64,
+    /// Time to create, write, sync and close this file.
     pub duration_seconds: f64,
     pub megabytes_per_second: f64,
 }
 
-pub fn run(
+/// Write `files` files of `file_size` bytes into a temporary directory under
+/// `directory`, which is removed afterwards.
+pub fn run<'a>(
     directory: &Path,
     file_size: u64,
     files: u32,
     seed: u64,
-    quiet: bool,
+    display: impl Into<ProgressDisplay<'a>>,
 ) -> Result<SmallFilesReport> {
+    let display = display.into();
     ensure!(
         (1..=MAX_FILES).contains(&files),
         "file count must be between 1 and {MAX_FILES}"
     );
+    // Validate twice: cheaply before touching the filesystem, then against
+    // the device's real alignment once it is known.
     validate_sizes(file_size, file_size, 4096)?;
     let total_bytes = file_size * u64::from(files);
     let directory = test_directory(directory)?;
@@ -66,7 +83,7 @@ pub fn run(
         .custom_flags(libc::O_DIRECT);
     let mut data = buffer(file_size as usize, alignment);
     let mut samples = Vec::with_capacity(files as usize);
-    let bar = progress(u64::from(files), "Writing small files", quiet);
+    let bar = display.bar(u64::from(files), "Writing small files");
     let start = Instant::now();
     for file_index in 1..=files {
         crate::check_cancelled()?;
